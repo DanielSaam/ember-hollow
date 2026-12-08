@@ -169,6 +169,20 @@ const ART: Record<string, string[]> = {
     '..yooy..',
     '...yy...',
   ],
+  spider: ['........', 'k.k..k.k', '.kkPPkk.', 'kPrPPrPk', '.kPPPPk.', 'k.kPPk.k', '.k....k.', '........'],
+  wisp: ['........', '...cc...', '..cwwc..', '.cwwwwc.', '..cwwc..', '...cc...', '....c...', '...c....'],
+  shieldbearer: ['..www...', '.wkwkw..', 'bbwww...', 'bBb.w...', 'bBbwwww.', 'bBb.w..b', 'bbbw.w.b', '.w...w..'],
+  necromancer: ['..kkk..w', '.kPPPk.w', '.kwkwk.n', '.kPPPk.n', 'kPPPPPPn', '.PPkPP.n', '.PPkPP..', '.kkkkk..'],
+  emberling: ['...y....', '..yoy.y.', '.yoooyo.', '.oykyko.', '.ooooor.', '..roor..', '.r.rr.r.', '........'],
+  slag: ['.kkkkk..', 'kgoggok.', 'kgggggk.', '.kgogk..', 'kggggggk', 'g.goog.g', '..g..g..', '.kk..kk.'],
+  shade: ['..kkk...', '.kPPPk..', '.PcPcP..', '.PPPPP..', 'PPPPPPP.', '.PPPPP..', '..P.P.P.', '.P.P.P..'],
+  voidcaster: ['..PPPP..', '.PppppP.', 'PpwwwwpP', 'PpwkkwpP', 'PpwwwwpP', '.PppppP.', '..P..P..', '.P....P.'],
+  witch: ['...EE...', '..EEE...', '.EEEEEE.', '..eyey..', '.EEeeEEn', 'EEEEEEEn', '.EEEEE.n', '.E.E.E..'],
+  emberlord: ['y.y..y.y', 'yoyyyyoy', '.rrrrrr.', 'rykrrkyr', 'orrrrrro', 'oorkkroo', '.rr..rr.', '.kk..kk.'],
+  warden: ['P..PP..P', 'PP.PP.PP', '.PPPPPP.', 'PpcPPcpP', '.PPPPPP.', 'PPpppPPP', '.P.PP.P.', 'P..PP..P'],
+  shrine: ['........', '...yy...', '..yooy..', '...yy...', '..GGGG..', '..gGGg..', '.GGGGGG.', '.gggggg.'],
+  shrineUsed: ['........', '........', '...dd...', '........', '..GGGG..', '..gGGg..', '.GGGGGG.', '.gggggg.'],
+  trap: ['........', '.w...w..', '.b...b..', '...w...w', '...b...b', '.w...w..', '.b...b..', '........'],
   bones: [
     '........',
     '........',
@@ -319,3 +333,74 @@ export function composePlayer(look: PlayerLook): HTMLCanvasElement {
 
 // Floor sprite for helmets.
 SPRITES.helm = fromArt(['........', '........', '..bbbb..', '.bBbbBb.', '.bbbbbb.', '.b....b.', '.b....b.', '........']);
+
+// ---------- biome tiles ----------
+interface BiomePalette {
+  floor: string;
+  specks: [string, string];
+  wall: { G: string; g: string; d: string };
+}
+
+const BIOME_PALETTES: Record<string, BiomePalette> = {
+  keller: { floor: '#302a39', specks: ['#3d3548', '#241f2b'], wall: { G: '#6b6580', g: '#4a4458', d: '#2b2533' } },
+  moor: { floor: '#232f29', specks: ['#2f4037', '#18221d'], wall: { G: '#5a7362', g: '#3d5446', d: '#1f2c24' } },
+  schmiede: { floor: '#34231f', specks: ['#47322b', '#231612'], wall: { G: '#7d5c4f', g: '#553c33', d: '#2c1c18' } },
+  leere: { floor: '#201b2f', specks: ['#2d2543', '#141022'], wall: { G: '#5e5280', g: '#3e3557', d: '#211b33' } },
+};
+
+function makeTile(base: string, specks: [string, string], seed: number, count = 6) {
+  const c = document.createElement('canvas');
+  c.width = PX;
+  c.height = PX;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, PX, PX);
+  let s = seed * 9301 + 49297;
+  const rnd = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+  for (let i = 0; i < count; i++) {
+    ctx.fillStyle = rnd() < 0.5 ? specks[0] : specks[1];
+    ctx.fillRect(Math.floor(rnd() * PX), Math.floor(rnd() * PX), 1, 1);
+  }
+  return c;
+}
+
+function recolor(rows: string[], map: Record<string, string>) {
+  const c = document.createElement('canvas');
+  c.width = PX;
+  c.height = PX;
+  const ctx = c.getContext('2d')!;
+  rows.forEach((row, y) =>
+    [...row].forEach((ch, x) => {
+      const col = map[ch] ?? PALETTE[ch];
+      if (!col || ch === '.') return;
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, 1, 1);
+    }),
+  );
+  return c;
+}
+
+export interface BiomeTiles {
+  wall: HTMLCanvasElement;
+  floors: HTMLCanvasElement[];
+  swamp: HTMLCanvasElement[];
+  lava: HTMLCanvasElement[];
+}
+
+const tileCache: Record<string, BiomeTiles> = {};
+
+export function biomeTiles(id: string): BiomeTiles {
+  if (tileCache[id]) return tileCache[id];
+  const pal = BIOME_PALETTES[id] ?? BIOME_PALETTES.keller;
+  const t: BiomeTiles = {
+    wall: recolor(ART.wall, pal.wall),
+    floors: [0, 1, 2, 3].map((i) => makeTile(pal.floor, pal.specks, i + id.length * 7)),
+    swamp: [0, 1].map((i) => makeTile('#2c4a26', ['#4f8a3a', '#1c3318'], 40 + i * 13, 9)),
+    lava: [0, 1, 2].map((i) => makeTile('#b0301f', ['#f39c12', '#f6d55c'], 70 + i * 11, 12)),
+  };
+  tileCache[id] = t;
+  return t;
+}

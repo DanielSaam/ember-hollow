@@ -1,5 +1,6 @@
 import * as ROT from 'rot-js';
-import { SPRITES, FLOORS, TILE, composePlayer } from './sprites';
+import { SPRITES, TILE, composePlayer, biomeTiles } from './sprites';
+import { MONSTERS, BIOMES, ELITES, BLESSINGS, NO_BLESSINGS, biomeFor, isBossDepth, type MonsterDef, type Trait, type Blessings, type BlessingDef } from './content';
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import type { Sfx } from './audio';
 import { randomItem, starterWeapon, sumStats, baseOf, RARITY, type Item, type Slot } from './loot';
@@ -12,6 +13,10 @@ const enum T {
   Floor = 0,
   Wall = 1,
   Stairs = 2,
+  Swamp = 3,
+  Lava = 4,
+  Shrine = 5,
+  ShrineUsed = 6,
 }
 
 export interface Actor {
@@ -29,7 +34,16 @@ export interface Actor {
   range: number;
   awake: boolean;
   burn: number;
+  poison: number;
   stun: number;
+  traits: Trait[];
+  summon?: string;
+  /** Turns since the monster last used a special ability. */
+  cd: number;
+  summons: number;
+  /** Elite affix colour, if this is an elite. */
+  elite?: string;
+  boss?: boolean;
   crit: number; // % chance
   leech: number; // % of damage dealt healed
   ignite: number; // % chance to set the target on fire
@@ -58,30 +72,6 @@ interface Flash {
   color: string;
   age: number;
 }
-
-interface MonsterDef {
-  name: string;
-  sprite: string;
-  hp: number;
-  atk: number;
-  def: number;
-  xp: number;
-  ai: 'melee' | 'ranged';
-  range?: number;
-  minDepth: number;
-  weight: number;
-}
-
-// Original bestiary of the Ember Hollow.
-const MONSTERS: MonsterDef[] = [
-  { name: 'Aschenratte', sprite: 'rat', hp: 6, atk: 3, def: 0, xp: 2, ai: 'melee', minDepth: 1, weight: 6 },
-  { name: 'Knochenwicht', sprite: 'skeleton', hp: 12, atk: 5, def: 1, xp: 5, ai: 'melee', minDepth: 1, weight: 4 },
-  { name: 'Glutkultist', sprite: 'cultist', hp: 9, atk: 4, def: 0, xp: 6, ai: 'ranged', range: 5, minDepth: 2, weight: 3 },
-  { name: 'Moorschläger', sprite: 'brute', hp: 24, atk: 7, def: 2, xp: 12, ai: 'melee', minDepth: 3, weight: 2 },
-];
-const BOSS: MonsterDef = {
-  name: 'Aschenkoloss', sprite: 'boss', hp: 70, atk: 10, def: 3, xp: 60, ai: 'melee', minDepth: 5, weight: 0,
-};
 
 export type GameState = 'title' | 'playing' | 'dead';
 
@@ -132,6 +122,15 @@ export class Game {
   flashes: Flash[] = [];
   deathCause = '';
   abandoned = false;
+  trapsHidden = new Set<number>();
+  trapsRevealed = new Set<number>();
+  blessings: Blessings = { ...NO_BLESSINGS };
+  /** Pending shrine choice (the UI shows a modal while set). */
+  shrineChoice: BlessingDef[] | null = null;
+  banner: { text: string; sub: string; color: string; age: number } | null = null;
+  get biome() {
+    return biomeFor(this.depth);
+  }
   /** Visible map area in tiles; set by the UI depending on screen size. */
   viewW = 25;
   viewH = 15;
@@ -160,6 +159,10 @@ export class Game {
   dist(a: { x: number; y: number }, b: { x: number; y: number }) {
     return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   }
+  /** Monster is visible to the player (stealthy ones only up close). */
+  canSee(m: Actor) {
+    return this.isVisible(m.x, m.y) && (!m.traits?.includes('stealth') || this.dist(m, this.player) <= 3);
+  }
   isVisible(x: number, y: number) {
     return this.inBounds(x, y) && this.visible[this.idx(x, y)] === 1;
   }
@@ -182,7 +185,8 @@ export class Game {
     const up = (id: string) => rank(this.meta, id);
     this.player = {
       name: 'Du', sprite: cls.sprite, x: 0, y: 0, hp: 40, maxHp: 40, atk: 6, def: 1, xp: 0,
-      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0, stun: 0, crit: 10, leech: 0, ignite: 0,
+      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0, poison: 0, stun: 0, crit: 10, leech: 0, ignite: 0,
+      traits: [], cd: 0, summons: 0,
     };
     this.baseAtk = cls.atk + up('atk');
     this.baseDef = cls.def + up('def');
@@ -200,6 +204,8 @@ export class Game {
     this.shards = 0;
     this.attrs = { str: 0, con: 0, dex: 0, wil: 0 };
     this.freePoints = 0;
+    this.blessings = { ...NO_BLESSINGS };
+    this.shrineChoice = null;
     this.log = [];
     this.floaters = [];
     this.flashes = [];
@@ -215,94 +221,186 @@ export class Game {
   }
 
   private newLevel() {
+    const biome = this.biome;
     this.map.fill(T.Wall);
     this.explored.fill(0);
     this.bones.clear();
     this.potionsOnFloor.clear();
     this.itemsOnFloor.clear();
+    this.trapsHidden.clear();
+    this.trapsRevealed.clear();
+    this.shrineChoice = null;
     this.monsters = [];
-    const digger = new ROT.Map.Digger(MAP_W, MAP_H, { dugPercentage: 0.35, roomWidth: [4, 9], roomHeight: [3, 7] });
-    digger.create((x, y, v) => {
-      this.map[this.idx(x, y)] = v ? T.Wall : T.Floor;
-    });
-    for (let i = 0; i < this.floorVariant.length; i++) this.floorVariant[i] = ROT.RNG.getUniformInt(0, FLOORS.length - 1);
+    for (let i = 0; i < this.floorVariant.length; i++) this.floorVariant[i] = ROT.RNG.getUniformInt(0, 3);
 
-    const rooms = digger.getRooms();
-    const [sx, sy] = rooms[0].getCenter();
-    this.player.x = sx;
-    this.player.y = sy;
+    // ---- layout ----
+    let start: [number, number] | null = null;
+    if (biome.layout === 'cave') {
+      const cave = new ROT.Map.Cellular(MAP_W, MAP_H);
+      cave.randomize(0.48);
+      for (let i = 0; i < 4; i++) cave.create();
+      cave.connect((x, y, v) => {
+        this.map[this.idx(x, y)] = v ? T.Floor : T.Wall;
+      }, 1);
+      // Keep a solid border.
+      for (let x = 0; x < MAP_W; x++) this.map[this.idx(x, 0)] = this.map[this.idx(x, MAP_H - 1)] = T.Wall;
+      for (let y = 0; y < MAP_H; y++) this.map[this.idx(0, y)] = this.map[this.idx(MAP_W - 1, y)] = T.Wall;
+    } else {
+      const gen = biome.layout === 'uniform'
+        ? new ROT.Map.Uniform(MAP_W, MAP_H, { roomDugPercentage: 0.3, roomWidth: [3, 8], roomHeight: [3, 6] })
+        : new ROT.Map.Digger(MAP_W, MAP_H, { dugPercentage: 0.38, roomWidth: [4, 10], roomHeight: [3, 7] });
+      gen.create((x, y, v) => {
+        this.map[this.idx(x, y)] = v ? T.Wall : T.Floor;
+      });
+      const rooms = gen.getRooms();
+      if (rooms.length) start = rooms[0].getCenter() as [number, number];
+    }
+    const floors: number[] = [];
+    for (let i = 0; i < this.map.length; i++) if (this.map[i] === T.Floor) floors.push(i);
+    if (!start || this.map[this.idx(start[0], start[1])] !== T.Floor) {
+      const i = ROT.RNG.getItem(floors)!;
+      start = [i % MAP_W, Math.floor(i / MAP_W)];
+    }
+    this.player.x = start[0];
+    this.player.y = start[1];
 
-    // Stairs go in the room farthest from the start.
-    let far = rooms[rooms.length - 1];
-    let best = -1;
-    for (const r of rooms) {
-      const [cx, cy] = r.getCenter();
-      const d = Math.abs(cx - sx) + Math.abs(cy - sy);
-      if (d > best) {
-        best = d;
-        far = r;
+    // ---- distances from the start (BFS) ----
+    const dist = new Int32Array(MAP_W * MAP_H).fill(-1);
+    const queue = [this.idx(start[0], start[1])];
+    dist[queue[0]] = 0;
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q];
+      const x = i % MAP_W;
+      const y = Math.floor(i / MAP_W);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const j = this.idx(x + dx, y + dy);
+        if (this.inBounds(x + dx, y + dy) && dist[j] < 0 && this.map[j] !== T.Wall) {
+          dist[j] = dist[i] + 1;
+          queue.push(j);
+        }
       }
     }
-    const [tx, ty] = far.getCenter();
-    this.map[this.idx(tx, ty)] = T.Stairs;
+    // Only keep reachable floor.
+    const reachable = floors.filter((i) => dist[i] >= 0);
+    let stairs = reachable[0];
+    for (const i of reachable) if (dist[i] > dist[stairs]) stairs = i;
+    this.map[stairs] = T.Stairs;
+    const sx = stairs % MAP_W;
+    const sy = Math.floor(stairs / MAP_W);
 
-    const others = rooms.filter((r) => r !== rooms[0]);
-    const randomSpot = () => {
-      for (let tries = 0; tries < 50; tries++) {
-        const r = ROT.RNG.getItem(others)!;
-        const x = ROT.RNG.getUniformInt(r.getLeft(), r.getRight());
-        const y = ROT.RNG.getUniformInt(r.getTop(), r.getBottom());
-        if (this.map[this.idx(x, y)] === T.Floor && !this.monsterAt(x, y) && this.isFreeForLoot(x, y)) return [x, y];
+    const taken = new Set<number>([stairs, this.idx(start[0], start[1])]);
+    const randomSpot = (minDist = 6): [number, number] | null => {
+      for (let tries = 0; tries < 80; tries++) {
+        const i = ROT.RNG.getItem(reachable)!;
+        if (dist[i] < minDist || taken.has(i) || this.map[i] !== T.Floor) continue;
+        taken.add(i);
+        return [i % MAP_W, Math.floor(i / MAP_W)];
       }
       return null;
     };
 
-    const pool = MONSTERS.filter((m) => m.minDepth <= this.depth);
-    const weights: Record<string, number> = {};
-    pool.forEach((m, i) => (weights[i] = m.weight));
-    const count = 4 + this.depth * 2;
-    for (let i = 0; i < count; i++) {
-      const spot = randomSpot();
-      if (!spot) continue;
-      const def = pool[Number(ROT.RNG.getWeightedValue(weights))];
-      this.spawn(def, spot[0], spot[1]);
+    // ---- hazards: grow a few blobs of swamp or lava ----
+    if (biome.hazard) {
+      const tile = biome.hazard === 'swamp' ? T.Swamp : T.Lava;
+      const blobs = biome.hazard === 'swamp' ? 7 : 5;
+      for (let b = 0; b < blobs; b++) {
+        const seed = randomSpot(5);
+        if (!seed) continue;
+        let frontier = [seed];
+        const size = ROT.RNG.getUniformInt(4, biome.hazard === 'swamp' ? 14 : 9);
+        for (let n = 0; n < size && frontier.length; n++) {
+          const [x, y] = frontier.splice(ROT.RNG.getUniformInt(0, frontier.length - 1), 1)[0];
+          const i = this.idx(x, y);
+          if (this.map[i] !== T.Floor || dist[i] < 4 || i === stairs) continue;
+          this.map[i] = tile;
+          taken.add(i);
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) frontier.push([x + dx, y + dy]);
+        }
+        frontier = [];
+      }
     }
-    if (this.depth % 5 === 0) {
-      // A boss guards the stairs on every fifth depth.
-      const spot = [tx, ty];
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        if (this.map[this.idx(tx + dx, ty + dy)] === T.Floor) {
-          spot[0] = tx + dx;
-          spot[1] = ty + dy;
+
+    // ---- monsters ----
+    const pool = Object.entries(biome.pool).filter(([k]) => (MONSTERS[k].minDepth ?? 1) <= this.depth);
+    const weights: Record<string, number> = {};
+    for (const [k, w] of pool) weights[k] = w;
+    const count = Math.min(30, 5 + Math.floor(this.depth * 2.2));
+    for (let i = 0; i < count; i++) {
+      const spot = randomSpot(7);
+      if (!spot) continue;
+      this.spawn(MONSTERS[String(ROT.RNG.getWeightedValue(weights))], spot[0], spot[1], true);
+    }
+    if (isBossDepth(this.depth)) {
+      let spot: [number, number] = [sx, sy];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+        if (this.map[this.idx(sx + dx, sy + dy)] === T.Floor) {
+          spot = [sx + dx, sy + dy];
           break;
         }
       }
-      this.spawn(BOSS, spot[0], spot[1]);
-      this.msg('Ein tiefes Grollen erschüttert die Halle...', '#e67e22');
+      this.spawn(MONSTERS[biome.boss], spot[0], spot[1], false);
+      this.msg('Ein tiefes Grollen erschüttert die Halle. Etwas Mächtiges bewacht die Treppe.', '#e67e22');
     }
-    const potionCount = ROT.RNG.getUniformInt(1, 3);
+
+    // ---- loot, traps, shrine ----
+    const potionCount = ROT.RNG.getUniformInt(0, 2);
     for (let i = 0; i < potionCount; i++) {
-      const spot = randomSpot();
+      const spot = randomSpot(3);
       if (spot) this.potionsOnFloor.add(this.idx(spot[0], spot[1]));
     }
     const itemCount = ROT.RNG.getUniformInt(1, 2);
     for (let i = 0; i < itemCount; i++) {
-      const spot = randomSpot();
+      const spot = randomSpot(3);
       if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth, 0, rank(this.meta, 'luck')));
     }
+    const trapCount = 2 + Math.floor(this.depth / 2);
+    for (let i = 0; i < trapCount; i++) {
+      const spot = randomSpot(4);
+      if (spot) this.trapsHidden.add(this.idx(spot[0], spot[1]));
+    }
+    if (ROT.RNG.getUniform() < 0.6) {
+      const spot = randomSpot(5);
+      if (spot) this.map[this.idx(spot[0], spot[1])] = T.Shrine;
+    }
+
     this.computeFov();
     this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
+    if (this.depth === 1 || (this.depth - 1) % 3 === 0) {
+      this.banner = { text: biome.name, sub: biome.intro, color: biome.color, age: 0 };
+      this.msg(`${biome.name}: ${biome.intro}`, biome.color);
+    }
   }
 
-  private spawn(def: MonsterDef, x: number, y: number) {
-    const scale = 1 + 0.2 * (this.depth - 1);
-    this.monsters.push({
+  private spawn(def: MonsterDef, x: number, y: number, canBeElite: boolean) {
+    // Bosses are balanced for their own depth and only grow when met again deeper down.
+    const lvl = def.baseDepth ? Math.max(0, this.depth - def.baseDepth) : this.depth - 1;
+    const hpScale = 1 + 0.28 * lvl;
+    const atkScale = 1 + 0.14 * lvl;
+    const m: Actor = {
       name: def.name, sprite: def.sprite, x, y,
-      hp: Math.round(def.hp * scale), maxHp: Math.round(def.hp * scale),
-      atk: Math.round(def.atk * (1 + 0.12 * (this.depth - 1))), def: def.def + Math.floor((this.depth - 1) / 3),
-      xp: Math.round(def.xp * scale), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false, burn: 0,
-      stun: 0, crit: 8, leech: 0, ignite: 0,
-    });
+      hp: Math.round(def.hp * hpScale), maxHp: Math.round(def.hp * hpScale),
+      atk: Math.round(def.atk * atkScale), def: def.def + Math.floor(lvl / 3),
+      xp: Math.round(def.xp * (1 + 0.2 * lvl)), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false,
+      burn: 0, poison: 0, stun: 0, crit: 8, leech: 0, ignite: 0,
+      traits: [...(def.traits ?? [])], summon: def.summon, cd: 0, summons: 0, boss: !!def.baseDepth,
+    };
+    if (canBeElite && ROT.RNG.getUniform() < Math.min(0.35, 0.04 + 0.02 * this.depth)) {
+      const e = ROT.RNG.getItem(ELITES)!;
+      m.name = `${def.name} ${e.suffix}`;
+      m.elite = e.color;
+      m.hp = m.maxHp = Math.round(m.hp * 1.6);
+      m.xp = Math.round(m.xp * 2.5);
+      if (e.id === 'wut') m.atk = Math.round(m.atk * 1.5);
+      if (e.id === 'stein') {
+        m.def += 3;
+        m.hp = m.maxHp = Math.round(m.hp * 1.3);
+      }
+      if (e.id === 'blut') m.leech = 40;
+      if (e.id === 'glut') m.ignite = 40;
+      if (e.id === 'hast' && !m.traits.includes('fast')) m.traits.push('fast');
+    }
+    this.monsters.push(m);
+    return m;
   }
 
   private computeFov() {
@@ -490,7 +588,7 @@ export class Game {
   private nearestVisibleMonster(range: number) {
     let best: Actor | undefined;
     for (const m of this.monsters) {
-      if (!this.isVisible(m.x, m.y)) continue;
+      if (!this.canSee(m)) continue;
       const d = this.dist(m, this.player);
       if (d <= range && (!best || d < this.dist(best, this.player))) best = m;
     }
@@ -498,12 +596,19 @@ export class Game {
   }
 
   /** A* path from the player to (tx, ty) over walkable tiles, avoiding monsters except `target`. */
-  private pathTo(tx: number, ty: number, target?: Actor, exploredOnly = false) {
+  private isHazard(x: number, y: number) {
+    const i = this.idx(x, y);
+    const t = this.map[i];
+    return t === T.Swamp || t === T.Lava || this.trapsRevealed.has(i);
+  }
+
+  private pathTo(tx: number, ty: number, target?: Actor, exploredOnly = false, avoidHazards = false) {
     const astar = new ROT.Path.AStar(
       tx, ty,
       (x, y) => {
         if (!this.isWalkable(x, y)) return false;
         if (exploredOnly && !this.explored[this.idx(x, y)]) return false;
+        if (avoidHazards && !(x === tx && y === ty) && this.isHazard(x, y)) return false;
         if (x === this.player.x && y === this.player.y) return true;
         const m = this.monsterAt(x, y);
         return !m || m === target;
@@ -525,7 +630,7 @@ export class Game {
 
   // ---------- player input ----------
   useAbility(i: number) {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     this.travel = null;
     const a = this.abilities[i];
     if (!a) return;
@@ -538,13 +643,13 @@ export class Game {
     const used = a.use();
     this.abilityActive = false;
     if (used) {
-      a.remaining = a.cooldown + 1; // ticks down once at the end of this turn
+      a.remaining = Math.max(1, a.cooldown - this.blessings.cdr) + 1; // ticks down once at the end of this turn
       this.endTurn();
     } else this.onChange();
   }
 
   drinkPotion() {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     this.travel = null;
     if (this.potions <= 0) {
       this.fail('Du hast keine Heiltränke.');
@@ -563,7 +668,7 @@ export class Game {
   }
 
   move(dx: number, dy: number) {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     this.travel = null;
     this.doMove(dx, dy);
   }
@@ -582,6 +687,12 @@ export class Game {
     this.player.y = ny;
     this.sfx('step');
     this.pickup();
+    this.enterTile();
+    if (this.state !== 'playing') return;
+    if (this.shrineChoice) {
+      this.onChange();
+      return;
+    }
     if (this.onStairs) {
       this.travel = null;
       this.msg('Hier führt eine Treppe nach unten. Tippe auf dich (oder Enter) zum Hinabsteigen.', '#f6d55c');
@@ -589,8 +700,68 @@ export class Game {
     this.endTurn();
   }
 
+  /** Effects of the tile the player just stepped on. */
+  private enterTile() {
+    const p = this.player;
+    const i = this.idx(p.x, p.y);
+    const t = this.map[i];
+    if (t === T.Swamp && p.poison < 3) {
+      p.poison = 3;
+      this.travel = null;
+      this.msg('Der Giftsumpf brennt auf deiner Haut. Du bist vergiftet.', '#7fbf6a');
+    }
+    if (t === T.Lava) {
+      p.burn = Math.max(p.burn, 3);
+      this.travel = null;
+      this.damagePlayer(3 + Math.floor(this.depth / 3), 'Lava', '#ff8a4a');
+      this.msg('Die Lava setzt dich in Brand!', '#ff8a4a');
+    }
+    if (this.trapsHidden.has(i) || this.trapsRevealed.has(i)) {
+      this.trapsHidden.delete(i);
+      this.trapsRevealed.add(i);
+      this.travel = null;
+      this.flash(p.x, p.y, '#ece6d6');
+      this.msg('Klick! Stacheln schießen aus dem Boden.', '#ff8a7a');
+      this.damagePlayer(3 + this.depth, 'einer Falle', '#ff6b5b');
+    }
+    if (t === T.Shrine && this.state === 'playing') {
+      this.travel = null;
+      this.shrineChoice = ROT.RNG.shuffle([...BLESSINGS]).slice(0, 3);
+      this.sfx('heal');
+      this.msg('Ein alter Schrein glimmt auf. Wähle einen Segen.', '#5fd3c4');
+    }
+  }
+
+  private damagePlayer(dmg: number, cause: string, color: string) {
+    this.player.hp -= dmg;
+    this.sfx('hurt');
+    this.floater(this.player.x, this.player.y, `${dmg}`, color);
+    if (this.player.hp <= 0) this.die(cause);
+  }
+
+  /** Take a blessing from the pending shrine choice (index), or -1 to leave it. */
+  chooseBlessing(index: number) {
+    const choice = this.shrineChoice;
+    if (!choice) return;
+    this.shrineChoice = null;
+    const b = choice[index];
+    if (b) {
+      b.apply(this.blessings);
+      this.map[this.idx(this.player.x, this.player.y)] = T.ShrineUsed;
+      if (b.extra === 'potions') this.potions += 2;
+      this.recalcStats();
+      if (b.extra === 'heal') this.player.hp = this.player.maxHp;
+      this.flashAround(1, '#5fd3c4');
+      this.sfx('levelup');
+      this.msg(`${b.name}: ${b.desc}.`, '#5fd3c4');
+    } else {
+      this.msg('Du lässt den Schrein unberührt.', '#8a8296');
+    }
+    this.endTurn();
+  }
+
   wait() {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     this.travel = null;
     this.endTurn();
   }
@@ -600,7 +771,7 @@ export class Game {
    * monster attacks, anything else starts walking there automatically until something happens.
    */
   clickTile(x: number, y: number) {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     if (this.travel) {
       // A tap while walking just stops.
       this.travel = null;
@@ -644,7 +815,8 @@ export class Game {
       }
     }
     if (this.player.x === t.x && this.player.y === t.y) return stop();
-    const path = this.pathTo(t.x, t.y, t.target, true);
+    let path = this.pathTo(t.x, t.y, t.target, true, true);
+    if (path.length < 2) path = this.pathTo(t.x, t.y, t.target, true);
     if (path.length < 2) return stop();
     const hpBefore = this.player.hp;
     this.doMove(path[1][0] - this.player.x, path[1][1] - this.player.y);
@@ -653,7 +825,7 @@ export class Game {
   }
 
   descend() {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || this.shrineChoice) return;
     this.travel = null;
     if (!this.onStairs) {
       this.fail('Hier ist keine Treppe.');
@@ -747,12 +919,13 @@ export class Game {
     const g = sumStats(Object.values(this.equipment));
     const oldMax = p.maxHp;
     const at = this.attrs;
-    p.atk = this.baseAtk + at.str + g.atk;
-    p.def = this.baseDef + Math.floor(at.dex / 3) + g.def;
-    p.maxHp = this.baseMaxHp + 6 * at.con + g.hp;
-    p.crit = 10 + 2 * at.dex + g.crit;
-    p.leech = g.leech;
-    p.ignite = g.burn;
+    const bl = this.blessings;
+    p.atk = this.baseAtk + at.str + g.atk + bl.atk;
+    p.def = this.baseDef + Math.floor(at.dex / 3) + g.def + bl.def;
+    p.maxHp = Math.max(10, this.baseMaxHp + 6 * at.con + g.hp + bl.hp);
+    p.crit = 10 + 2 * at.dex + g.crit + bl.crit;
+    p.leech = g.leech + bl.leech;
+    p.ignite = g.burn + bl.ignite;
     // Keep the same fraction of health so gear swaps can't be used to heal.
     if (oldMax > 0 && oldMax !== p.maxHp) p.hp = Math.max(1, Math.round((p.hp * p.maxHp) / oldMax));
     p.hp = Math.min(p.hp, p.maxHp);
@@ -793,10 +966,26 @@ export class Game {
     this.sfx('kill');
     this.bones.add(this.idx(d.x, d.y));
     this.kills++;
-    const shards = this.gainShards(Math.max(1, Math.round(d.xp / 3)) + (d.sprite === 'boss' ? 15 : 0));
+    const shards = this.gainShards(Math.max(1, Math.round(d.xp / 3)) + (d.boss ? 15 : d.elite ? 4 : 0));
     this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP, +${shards} ◆)`, '#e6b35c');
     this.gainXp(d.xp);
     this.dropLoot(d);
+    if (d.boss) this.banner = { text: `${d.name} besiegt`, sub: 'Die Treppe ist frei.', color: '#f6d55c', age: 0 };
+    if (d.traits?.includes('explode')) this.explode(d);
+  }
+
+  private explode(d: Actor) {
+    const dmg = 5 + this.depth;
+    this.sfx('fire');
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) this.flash(d.x + dx, d.y + dy, '#ff8a4a');
+    this.msg(`${d.name} explodiert!`, '#ff8a4a');
+    if (this.dist(d, this.player) <= 1) this.damagePlayer(Math.max(1, dmg - this.player.def), 'einer Explosion', '#ff8a4a');
+    for (const m of [...this.monsters]) {
+      if (this.dist(d, m) > 1 || m.traits.includes('fireImmune')) continue;
+      m.hp -= dmg;
+      this.floater(m.x, m.y, `${dmg}`, '#ff8a4a');
+      if (m.hp <= 0) this.kill(m, 'Explosion');
+    }
   }
 
   private gainShards(n: number) {
@@ -806,12 +995,12 @@ export class Game {
   }
 
   private dropLoot(d: Actor) {
-    const boss = d.sprite === 'boss';
-    const chance = boss ? 1 : d.sprite === 'brute' ? 0.4 : 0.2;
+    const boss = !!d.boss;
+    const chance = boss ? 1 : d.elite ? 0.75 : d.sprite === 'brute' || d.sprite === 'slag' ? 0.35 : 0.18;
     if (ROT.RNG.getUniform() < chance) {
       const spot = this.dropSpot(d.x, d.y);
       if (spot) {
-        const item = randomItem(this.depth, boss ? 2 : 0, rank(this.meta, 'luck'));
+        const item = randomItem(this.depth, boss ? 2 : d.elite ? 1 : 0, rank(this.meta, 'luck'));
         this.itemsOnFloor.set(this.idx(spot[0], spot[1]), item);
         this.floater(spot[0], spot[1], RARITY[item.rarity].name, RARITY[item.rarity].color);
       }
@@ -870,6 +1059,7 @@ export class Game {
       potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
       turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
       attrs: this.attrs, freePoints: this.freePoints,
+      trapsHidden: [...this.trapsHidden], trapsRevealed: [...this.trapsRevealed], blessings: this.blessings,
       log: this.log.slice(-20),
     };
     try {
@@ -891,8 +1081,9 @@ export class Game {
       this.bones = new Set(d.bones);
       this.potionsOnFloor = new Set(d.potionsOnFloor);
       this.itemsOnFloor = new Map(d.itemsOnFloor);
-      this.monsters = d.monsters;
-      this.player = d.player;
+      const fix = (a: Actor) => Object.assign({ poison: 0, traits: [], cd: 0, summons: 0, stun: 0 }, a);
+      this.monsters = d.monsters.map(fix);
+      this.player = fix(d.player);
       this.equipment = d.equipment;
       this.bag = d.bag;
       this.abilities = this.makeAbilities(this.classDef.id);
@@ -901,6 +1092,8 @@ export class Game {
         potions: d.potions, depth: d.depth, level: d.level, xpNext: d.xpNext, kills: d.kills, turn: d.turn,
         shards: d.shards, baseAtk: d.baseAtk, baseDef: d.baseDef, baseMaxHp: d.baseMaxHp, log: d.log ?? [],
         attrs: d.attrs ?? { str: 0, con: 0, dex: 0, wil: 0 }, freePoints: d.freePoints ?? 0,
+        trapsHidden: new Set(d.trapsHidden ?? []), trapsRevealed: new Set(d.trapsRevealed ?? []),
+        blessings: { ...NO_BLESSINGS, ...(d.blessings ?? {}) }, shrineChoice: null,
       });
       this.floaters = [];
       this.flashes = [];
@@ -967,10 +1160,12 @@ export class Game {
       if (!this.monsters.includes(m)) continue;
       this.monsterAct(m);
     }
+    this.playerStatus();
     this.computeFov();
+    this.spotTraps();
     // Note newly spotted monsters so auto-walking can stop.
     this.spottedNew = false;
-    const seen = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
+    const seen = new Set(this.monsters.filter((m) => this.canSee(m)));
     for (const m of seen) {
       if (!this.seenMonsters.has(m)) {
         this.spottedNew = true;
@@ -982,8 +1177,35 @@ export class Game {
     this.onChange();
   }
 
+  private playerStatus() {
+    const p = this.player;
+    if (this.state !== 'playing') return;
+    if (p.burn > 0) {
+      p.burn--;
+      this.damagePlayer(2 + Math.floor(this.depth / 3), 'Feuer', '#ff8a4a');
+    }
+    if (this.state === 'playing' && p.poison > 0) {
+      p.poison--;
+      this.damagePlayer(1 + Math.floor(this.depth / 3), 'Gift', '#7fbf6a');
+    }
+  }
+
+  /** Hidden traps close to the player may be noticed. */
+  private spotTraps() {
+    for (const i of [...this.trapsHidden]) {
+      const x = i % MAP_W;
+      const y = Math.floor(i / MAP_W);
+      if (this.visible[i] && this.dist({ x, y }, this.player) <= 2 && ROT.RNG.getUniform() < 0.35) {
+        this.trapsHidden.delete(i);
+        this.trapsRevealed.add(i);
+        this.travel = null;
+        this.msg('Du bemerkst eine Falle im Boden.', '#ece6d6');
+      }
+    }
+  }
+
   private monsterAct(m: Actor) {
-    if (m.burn > 0) {
+    if (m.burn > 0 && !m.traits.includes('fireImmune')) {
       m.burn--;
       const dmg = 2 + Math.floor(this.depth / 2);
       m.hp -= dmg;
@@ -992,34 +1214,80 @@ export class Game {
         this.kill(m, 'Feuer');
         return;
       }
-    }
+    } else if (m.burn > 0) m.burn = 0;
     if (m.stun > 0) {
       m.stun--;
       return;
     }
+    this.monsterTurn(m);
+    if (m.traits.includes('fast') && this.monsters.includes(m) && this.state === 'playing' && m.stun === 0) this.monsterTurn(m);
+  }
+
+  private monsterTurn(m: Actor) {
     const seen = this.isVisible(m.x, m.y);
     const d = this.dist(m, this.player);
     if (!m.awake && seen && d <= 7) {
       m.awake = true;
-      if (m.sprite === 'boss') this.msg(`${m.name} erhebt sich!`, '#e67e22');
+      if (m.boss) this.msg(`${m.name} erhebt sich!`, '#e67e22');
     }
     if (!m.awake) return;
+    m.cd++;
+    const p = this.player;
+
+    // Summoners call allies every few turns.
+    if (m.traits.includes('summoner') && m.summon && seen && m.cd >= 5 && m.summons < (m.boss ? 6 : 3)) {
+      const spot = this.freeNeighbour(m.x, m.y);
+      if (spot) {
+        const minion = this.spawn(MONSTERS[m.summon], spot[0], spot[1], false);
+        minion.awake = true;
+        minion.xp = Math.max(1, Math.round(minion.xp / 2));
+        m.cd = 0;
+        m.summons++;
+        this.flash(spot[0], spot[1], '#8e44ad');
+        this.sfx('zap');
+        this.msg(`${m.name} ruft ${minion.name} herbei!`, '#c084fc');
+        return;
+      }
+    }
+    // Blinkers step out of the shadows next to the player.
+    if (m.traits.includes('blink') && m.cd >= 4 && d > 2 && d <= 9) {
+      const spot = this.freeNeighbour(p.x, p.y);
+      if (spot) {
+        this.flash(m.x, m.y, '#4a235a');
+        m.x = spot[0];
+        m.y = spot[1];
+        m.cd = 0;
+        this.flash(m.x, m.y, '#8e44ad');
+        this.sfx('blink');
+        this.msg(`${m.name} taucht neben dir aus den Schatten auf!`, '#c084fc');
+        this.travel = null;
+        return;
+      }
+    }
+    if (m.traits.includes('aura') && d === 1 && p.burn < 2) {
+      p.burn = 2;
+      this.msg(`Die Hitze von ${m.name} versengt dich.`, '#ff8a4a');
+    }
 
     if (m.ai === 'ranged' && seen && d > 1 && d <= m.range) {
-      this.flash(this.player.x, this.player.y, '#8e44ad');
+      this.flash(p.x, p.y, m.traits.includes('poison') ? '#4f8a3a' : '#8e44ad');
       this.sfx('zap');
-      this.attack(m, this.player, 1);
+      this.attack(m, p, 1);
+      this.applyOnHit(m);
       return;
     }
     if (d === 1) {
-      this.attack(m, this.player);
+      this.attack(m, p);
+      this.applyOnHit(m);
       return;
     }
+    const fireOk = m.traits.includes('fireImmune');
     const astar = new ROT.Path.AStar(
-      this.player.x, this.player.y,
+      p.x, p.y,
       (x, y) => {
         if (!this.isWalkable(x, y)) return false;
-        if (x === this.player.x && y === this.player.y) return true;
+        if (x === p.x && y === p.y) return true;
+        if (!fireOk && this.map[this.idx(x, y)] === T.Lava) return false;
         const o = this.monsterAt(x, y);
         return !o || o === m;
       },
@@ -1029,11 +1297,31 @@ export class Game {
     astar.compute(m.x, m.y, (x, y) => path.push([x, y]));
     if (path.length >= 2) {
       const [nx, ny] = path[1];
-      if (!(nx === this.player.x && ny === this.player.y) && !this.monsterAt(nx, ny)) {
+      if (!(nx === p.x && ny === p.y) && !this.monsterAt(nx, ny)) {
         m.x = nx;
         m.y = ny;
       }
     }
+  }
+
+  private applyOnHit(m: Actor) {
+    if (this.state !== 'playing') return;
+    if (m.traits.includes('poison') && this.player.poison < 3) {
+      this.player.poison = 3;
+      this.msg('Du bist vergiftet!', '#7fbf6a');
+    }
+  }
+
+  private freeNeighbour(x: number, y: number): [number, number] | null {
+    const opts: [number, number][] = [];
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if ((dx || dy) && this.map[this.idx(nx, ny)] === T.Floor && !this.monsterAt(nx, ny) && !(nx === this.player.x && ny === this.player.y))
+          opts.push([nx, ny]);
+      }
+    return opts.length ? ROT.RNG.getItem(opts)! : null;
   }
 
   // ---------- effects ----------
@@ -1091,7 +1379,7 @@ export class Game {
         const i = this.idx(x, y);
         if (!this.explored[i]) continue;
         const t = this.map[i];
-        ctx.fillStyle = t === T.Wall ? '#2a2431' : this.visible[i] ? '#8f87a0' : '#575066';
+        ctx.fillStyle = t === T.Wall ? '#2a2431' : t === T.Swamp ? '#3f6b33' : t === T.Lava ? '#c0392b' : this.visible[i] ? '#8f87a0' : '#575066';
         ctx.fillRect(x * px, y * px, px, px);
       }
     }
@@ -1110,11 +1398,12 @@ export class Game {
     };
     for (let i = 0; i < this.map.length; i++) {
       if (this.map[i] === T.Stairs && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#f6d55c');
+      if (this.map[i] === T.Shrine && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#5fd3c4', 2);
     }
     for (const i of this.potionsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#e0505a', 2);
     for (const [i, it] of this.itemsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), RARITY[it.rarity].color, 2);
     for (const m of this.monsters) {
-      if (this.isVisible(m.x, m.y)) mark(m.x, m.y, m.sprite === 'boss' ? '#ff2a2a' : '#d9443a', m.sprite === 'boss' ? 3 : 2);
+      if (this.canSee(m)) mark(m.x, m.y, m.boss ? '#ff2a2a' : m.elite ?? '#d9443a', m.boss ? 3 : 2);
     }
     mark(this.player.x, this.player.y, blink ? '#ffffff' : '#e67e22');
   }
@@ -1132,6 +1421,8 @@ export class Game {
     ctx.fillRect(0, 0, this.viewW * TILE, this.viewH * TILE);
     if (!this.player) return;
     const { cx, cy } = this.camera();
+    const tiles = biomeTiles(this.biome.id);
+    const frame = Math.floor(performance.now() / 500);
 
     for (let vy = 0; vy < this.viewH; vy++) {
       for (let vx = 0; vx < this.viewW; vx++) {
@@ -1142,8 +1433,17 @@ export class Game {
         const px = vx * TILE;
         const py = vy * TILE;
         const t = this.map[i];
-        const img = t === T.Wall ? SPRITES.wall : t === T.Stairs ? SPRITES.stairs : FLOORS[this.floorVariant[i]];
-        ctx.drawImage(img, px, py, TILE, TILE);
+        const floor = tiles.floors[this.floorVariant[i]];
+        if (t === T.Wall) ctx.drawImage(tiles.wall, px, py, TILE, TILE);
+        else if (t === T.Swamp) ctx.drawImage(tiles.swamp[(frame + (i % 2)) % 2], px, py, TILE, TILE);
+        else if (t === T.Lava) ctx.drawImage(tiles.lava[(frame + (i % 3)) % 3], px, py, TILE, TILE);
+        else {
+          ctx.drawImage(floor, px, py, TILE, TILE);
+          if (t === T.Stairs) ctx.drawImage(SPRITES.stairs, px, py, TILE, TILE);
+          if (t === T.Shrine) ctx.drawImage(SPRITES.shrine, px, py, TILE, TILE);
+          if (t === T.ShrineUsed) ctx.drawImage(SPRITES.shrineUsed, px, py, TILE, TILE);
+        }
+        if (this.trapsRevealed.has(i)) ctx.drawImage(SPRITES.trap, px, py, TILE, TILE);
         if (this.bones.has(i)) ctx.drawImage(SPRITES.bones, px, py, TILE, TILE);
         if (this.visible[i]) {
           if (this.potionsOnFloor.has(i)) ctx.drawImage(SPRITES.potion, px, py, TILE, TILE);
@@ -1167,9 +1467,20 @@ export class Game {
     const toScreen = (x: number, y: number) => [(x - cx) * TILE, (y - cy) * TILE];
 
     for (const m of this.monsters) {
-      if (!this.isVisible(m.x, m.y)) continue;
+      if (!this.canSee(m)) continue;
       const [px, py] = toScreen(m.x, m.y);
+      if (m.elite || m.boss) {
+        const pulse = 0.25 + 0.1 * Math.sin(performance.now() / 250);
+        ctx.fillStyle = m.elite ?? '#ff2a2a';
+        ctx.globalAlpha = pulse;
+        ctx.beginPath();
+        ctx.ellipse(px + TILE / 2, py + TILE * 0.6, TILE * 0.5, TILE * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (m.traits.includes('stealth')) ctx.globalAlpha = 0.7;
       ctx.drawImage(SPRITES[m.sprite], px, py, TILE, TILE);
+      ctx.globalAlpha = 1;
       if (m.burn > 0) {
         ctx.fillStyle = 'rgba(230, 126, 34, 0.25)';
         ctx.fillRect(px, py, TILE, TILE);
@@ -1205,6 +1516,10 @@ export class Game {
         ctx.fill();
       }
       ctx.drawImage(this.playerSprite(), px, py, TILE, TILE);
+      if (this.player.poison > 0 || this.player.burn > 0) {
+        ctx.fillStyle = this.player.burn > 0 ? 'rgba(255, 138, 74, 0.28)' : 'rgba(127, 191, 106, 0.3)';
+        ctx.fillRect(px, py, TILE, TILE);
+      }
     }
 
     // Short-lived tile flashes (ability hits, ranged attacks).
@@ -1233,5 +1548,29 @@ export class Game {
     }
     ctx.globalAlpha = 1;
     this.floaters = this.floaters.filter((f) => f.age < 0.9);
+
+    // Area / boss banner.
+    if (this.banner) {
+      const b = this.banner;
+      b.age += dt;
+      const W = this.viewW * TILE;
+      const H = this.viewH * TILE;
+      const a = b.age < 0.4 ? b.age / 0.4 : b.age > 3 ? Math.max(0, 1 - (b.age - 3) / 0.8) : 1;
+      // Lower third, clear of the minimap and the player in the centre.
+      const top = Math.round(H * 0.64);
+      const size = Math.min(26, Math.floor((W - 24) / (b.text.length * 0.62)));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(11, 9, 16, 0.8)';
+      ctx.fillRect(0, top, W, TILE * 1.9);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = b.color;
+      ctx.font = `bold ${size}px "Courier New", monospace`;
+      ctx.fillText(b.text.toUpperCase(), W / 2, top + TILE * 0.95);
+      ctx.fillStyle = '#cfc6b8';
+      ctx.font = '12px "Courier New", monospace';
+      ctx.fillText(b.sub, W / 2, top + TILE * 1.55, W - 12);
+      ctx.globalAlpha = 1;
+      if (b.age > 3.8) this.banner = null;
+    }
   }
 }

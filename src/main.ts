@@ -73,11 +73,12 @@ function bar(value: number, max: number, color: string, label: string) {
 function renderHud() {
   const p = game.player;
   if (!p) return;
-  $('depth').textContent = `Tiefe ${game.depth}`;
+  $('depth').textContent = `Tiefe ${game.depth} · ${game.biome.name}`;
   $('stats').innerHTML = `
     ${bar(p.hp, p.maxHp, '#c0392b', `LP ${Math.max(0, p.hp)} / ${p.maxHp}`)}
     ${bar(p.xp, game.xpNext, '#b7862f', `Stufe ${game.level} · EP ${p.xp} / ${game.xpNext}`)}
     <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span><span class="shards">◆ ${game.shards}</span></div>
+    ${p.poison > 0 || p.burn > 0 ? `<div class="row status">${p.poison > 0 ? `<span class="poison">Vergiftet (${p.poison})</span>` : ''}${p.burn > 0 ? `<span class="burning">Brennt (${p.burn})</span>` : ''}</div>` : ''}
     <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>`;
   renderGear();
 
@@ -211,8 +212,28 @@ function renderGear() {
   });
 }
 
+function renderShrine() {
+  const el = $('shrine');
+  const choice = game.shrineChoice;
+  if (!choice || game.state !== 'playing') {
+    el.classList.add('hidden');
+    return;
+  }
+  el.innerHTML = `<div class="menu-box">
+    <h2>Schrein</h2>
+    <p class="menu-note">Ein uralter Schrein glimmt in der Dunkelheit. Er gewährt dir einen Segen für diesen Lauf.</p>
+    ${choice.map((b, i) => `<button data-bless="${i}"><b>${b.name}</b><small>${b.desc}</small></button>`).join('')}
+    <button data-bless="-1" class="danger">Unberührt lassen</button>
+  </div>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-bless]').forEach((b) => {
+    b.onclick = () => game.chooseBlessing(Number(b.dataset.bless));
+  });
+  el.classList.remove('hidden');
+}
+
 function renderOverlay() {
   applyMinimap();
+  renderShrine();
   const m = game.meta;
   const metaLine = `<p class="meta">Läufe ${m.runs} · Größte Tiefe ${m.bestDepth} · Höchste Stufe ${m.bestLevel} · Gegner besiegt ${m.totalKills}</p>`;
   const saved = game.savedRunInfo();
@@ -368,6 +389,10 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (!menu.classList.contains('hidden')) return;
+  if (game.shrineChoice) {
+    if (['1', '2', '3'].includes(key)) game.chooseBlessing(Number(key) - 1);
+    return;
+  }
   if (game.state !== 'playing') {
     if (key === 'Enter' || key === 'r' || key === ' ') {
       ev.preventDefault();

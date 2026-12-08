@@ -44,11 +44,12 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 ## Roadmap
 
 - [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
-- [x] Prozedurale Chiptune-Musik und Soundeffekte (Web Audio)
+- [x] Prozedurale düstere Ambient-Musik und Soundeffekte (Web Audio)
 - [x] Pause-Menü, automatisches Speichern und Fortsetzen von Läufen
 - [x] Minikarte mit Treppe, Loot, Tränken und sichtbaren Gegnern
 - [x] Sichtbare Ausrüstung an der Spielfigur (Waffe, Helm, Rüstung, Amulett), Helm-Slot
 - [x] Charakterbildschirm mit Attributpunkten (Stärke, Ausdauer, Geschick, Wille)
+- [x] 4 Biome (Aschenkeller, Moorgrotten, Glutschmiede, Die Leere) mit Bossen, 16 Gegnertypen mit eigenen Mechaniken, Elite-Gegner, Giftsumpf, Lava, Fallen und Schreine mit Segen
 - [ ] Talentbäume
 - [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter
