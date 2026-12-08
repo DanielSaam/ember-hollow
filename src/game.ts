@@ -87,6 +87,15 @@ export type GameState = 'title' | 'playing' | 'dead';
 
 const RUN_KEY = 'ember-hollow-run-v1';
 
+export type Attr = 'str' | 'con' | 'dex' | 'wil';
+export const ATTRS: { id: Attr; name: string; desc: string }[] = [
+  { id: 'str', name: 'Stärke', desc: '+1 Angriff' },
+  { id: 'con', name: 'Ausdauer', desc: '+6 max. LP' },
+  { id: 'dex', name: 'Geschick', desc: '+2 % Krit, alle 3 Punkte +1 Rüstung' },
+  { id: 'wil', name: 'Wille', desc: '+5 % Schaden und Heilung von Fähigkeiten' },
+];
+export const POINTS_PER_LEVEL = 2;
+
 export class Game {
   map: Uint8Array = new Uint8Array(MAP_W * MAP_H);
   explored = new Uint8Array(MAP_W * MAP_H);
@@ -101,6 +110,9 @@ export class Game {
   baseAtk = 4;
   baseDef = 1;
   baseMaxHp = 40;
+  attrs: Record<Attr, number> = { str: 0, con: 0, dex: 0, wil: 0 };
+  freePoints = 0;
+  private abilityActive = false;
   /** Glutsplitter collected this run; banked into meta on death. */
   shards = 0;
   classDef: ClassDef = CLASSES[0];
@@ -186,6 +198,8 @@ export class Game {
     this.turn = 0;
     this.potions = 1 + up('potion');
     this.shards = 0;
+    this.attrs = { str: 0, con: 0, dex: 0, wil: 0 };
+    this.freePoints = 0;
     this.log = [];
     this.floaters = [];
     this.flashes = [];
@@ -451,7 +465,7 @@ export class Game {
 
   private healAbility(pct: number) {
     if (this.player.hp >= this.player.maxHp) return this.fail('Du bist unverletzt.');
-    this.heal(Math.round(this.player.maxHp * pct));
+    this.heal(Math.round(this.player.maxHp * pct * this.willMult()));
     this.sfx('heal');
     return true;
   }
@@ -520,7 +534,10 @@ export class Game {
       this.onChange();
       return;
     }
-    if (a.use()) {
+    this.abilityActive = true;
+    const used = a.use();
+    this.abilityActive = false;
+    if (used) {
       a.remaining = a.cooldown + 1; // ticks down once at the end of this turn
       this.endTurn();
     } else this.onChange();
@@ -729,10 +746,11 @@ export class Game {
     const p = this.player;
     const g = sumStats(Object.values(this.equipment));
     const oldMax = p.maxHp;
-    p.atk = this.baseAtk + g.atk;
-    p.def = this.baseDef + g.def;
-    p.maxHp = this.baseMaxHp + g.hp;
-    p.crit = 10 + g.crit;
+    const at = this.attrs;
+    p.atk = this.baseAtk + at.str + g.atk;
+    p.def = this.baseDef + Math.floor(at.dex / 3) + g.def;
+    p.maxHp = this.baseMaxHp + 6 * at.con + g.hp;
+    p.crit = 10 + 2 * at.dex + g.crit;
     p.leech = g.leech;
     p.ignite = g.burn;
     // Keep the same fraction of health so gear swaps can't be used to heal.
@@ -742,6 +760,7 @@ export class Game {
 
   // ---------- combat ----------
   private attack(a: Actor, d: Actor, mult = 1) {
+    if (a.isPlayer && this.abilityActive) mult *= this.willMult();
     let dmg = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)) - d.def);
     const crit = ROT.RNG.getUniform() * 100 < a.crit;
     if (crit) dmg = Math.round(dmg * 1.5);
@@ -809,14 +828,13 @@ export class Game {
       this.player.xp -= this.xpNext;
       this.level++;
       this.xpNext = Math.round(this.xpNext * 1.5);
-      this.baseMaxHp += 8;
-      this.baseAtk += 1;
-      if (this.level % 3 === 0) this.baseDef += 1;
+      this.baseMaxHp += 4;
+      this.freePoints += POINTS_PER_LEVEL;
       this.recalcStats();
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.3));
       this.floater(this.player.x, this.player.y, 'STUFE!', '#f6d55c');
       this.sfx('levelup');
-      this.msg(`Stufe ${this.level} erreicht! Du fühlst dich stärker.`, '#f6d55c');
+      this.msg(`Stufe ${this.level} erreicht! ${POINTS_PER_LEVEL} Attributpunkte unter „Held“ zu verteilen.`, '#f6d55c');
     }
   }
 
@@ -851,6 +869,7 @@ export class Game {
       cooldowns: this.abilities.map((a) => a.remaining),
       potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
       turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
+      attrs: this.attrs, freePoints: this.freePoints,
       log: this.log.slice(-20),
     };
     try {
@@ -881,6 +900,7 @@ export class Game {
       Object.assign(this, {
         potions: d.potions, depth: d.depth, level: d.level, xpNext: d.xpNext, kills: d.kills, turn: d.turn,
         shards: d.shards, baseAtk: d.baseAtk, baseDef: d.baseDef, baseMaxHp: d.baseMaxHp, log: d.log ?? [],
+        attrs: d.attrs ?? { str: 0, con: 0, dex: 0, wil: 0 }, freePoints: d.freePoints ?? 0,
       });
       this.floaters = [];
       this.flashes = [];
@@ -1022,6 +1042,25 @@ export class Game {
   }
   private flash(x: number, y: number, color: string) {
     this.flashes.push({ x, y, color, age: 0 });
+  }
+
+  willMult() {
+    return 1 + 0.05 * this.attrs.wil;
+  }
+
+  /** Spend one free attribute point. Costs no turn. */
+  raiseAttr(id: Attr) {
+    if (this.state !== 'playing' || this.freePoints <= 0) return;
+    this.freePoints--;
+    const oldMax = this.player.maxHp;
+    const oldHp = this.player.hp;
+    this.attrs[id]++;
+    this.recalcStats();
+    // Constitution gains are added as real health, not just a higher cap.
+    this.player.hp = Math.min(this.player.maxHp, oldHp + Math.max(0, this.player.maxHp - oldMax));
+    this.sfx('buy');
+    this.saveRun();
+    this.onChange();
   }
 
   /** The player's sprite with all worn equipment drawn on. */

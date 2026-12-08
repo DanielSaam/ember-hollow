@@ -231,3 +231,27 @@ button.danger:hover:not(:disabled) { border-color: #c0392b; }
 @media (max-width: 760px) {
   body.gear-open .doll img { width: 96px; height: 96px; }
 }
+
+/* ---------- character sheet ---------- */
+.hero { display: flex; gap: 12px; align-items: center; margin-bottom: 4px; }
+.hero .doll { margin: 0; }
+.hero-stats { display: grid; grid-template-columns: auto auto; column-gap: 10px; row-gap: 1px; font-size: 12px; }
+.hero-stats span { color: #8a8296; }
+.hero-stats b { font-weight: normal; color: #fff; text-align: right; }
+.attr { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.attr-info { flex: 1; font-size: 12px; }
+.attr-info b { color: #fff; font-weight: normal; }
+.attr-val { color: var(--glow); margin-left: 4px; }
+.attr-info small { display: block; color: #8a8296; font-size: 11px; }
+.attr button { min-width: 40px; min-height: 36px; font-size: 18px; padding: 0; }
+.attr button:not(:disabled) { border-color: var(--glow); color: var(--glow); }
+#gear h3.points { color: #fff; background: #3a2416; padding: 4px 6px; border-left: 3px solid var(--glow); }
+#btn-bag.alert { border-color: var(--glow); color: var(--glow); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { background: #3a2a10; } }
+@media (max-width: 760px) {
+  body.gear-open .hero-stats { font-size: 14px; row-gap: 3px; }
+  body.gear-open .attr { padding: 4px 0; }
+  body.gear-open .attr-info { font-size: 14px; }
+  body.gear-open .attr-info small { font-size: 12px; }
+  body.gear-open .attr button { min-width: 56px; min-height: 48px; font-size: 22px; }
+}

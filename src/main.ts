@@ -1,5 +1,5 @@
 import './style.css';
-import { Game } from './game';
+import { Game, ATTRS } from './game';
 import { audio } from './audio';
 import { TILE, SPRITES } from './sprites';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
@@ -140,10 +140,38 @@ function bindPress(el: HTMLElement, onTap: () => void, onHold: () => void) {
 
 function renderGear() {
   const gear = $('gear');
-  gear.innerHTML = `<div class="gear-head"><h3>Ausrüstung</h3><button id="gear-close" aria-label="Schließen">Zurück zum Spiel</button></div>
-    <div class="doll"><img src="${game.playerSprite().toDataURL()}" alt="Deine Figur" /></div>`;
+  const p = game.player;
+  const free = game.freePoints;
+  const attrRows = ATTRS.map(
+    (a) => `<div class="attr">
+      <div class="attr-info"><b>${a.name}</b> <span class="attr-val">${game.attrs[a.id]}</span><small>${a.desc}</small></div>
+      <button data-attr="${a.id}" ${free > 0 ? '' : 'disabled'} aria-label="${a.name} erhöhen">+</button>
+    </div>`,
+  ).join('');
+  gear.innerHTML = `<div class="gear-head"><h3>Held · ${game.classDef.name} · Stufe ${game.level}</h3><button id="gear-close" aria-label="Zurück zum Spiel">Zurück</button></div>
+    <div class="hero">
+      <div class="doll"><img src="${game.playerSprite().toDataURL()}" alt="Deine Figur" /></div>
+      <div class="hero-stats">
+        <span>LP</span><b>${Math.max(0, p.hp)} / ${p.maxHp}</b>
+        <span>Angriff</span><b>${p.atk}</b>
+        <span>Rüstung</span><b>${p.def}</b>
+        <span>Krit</span><b>${p.crit} %</b>
+        <span>Lebensraub</span><b>${p.leech} %</b>
+        <span>Entzündung</span><b>${p.ignite} %</b>
+        <span>Fähigkeiten</span><b>+${Math.round((game.willMult() - 1) * 100)} %</b>
+      </div>
+    </div>
+    <h3 class="${free ? 'points' : ''}">Attribute${free ? ` · ${free} ${free === 1 ? 'Punkt' : 'Punkte'} frei` : ''}</h3>
+    ${attrRows}
+    ${free ? '' : '<div class="empty">Mit jedem Stufenaufstieg bekommst du 2 neue Punkte.</div>'}
+    <h3>Ausrüstung</h3>`;
+  gear.querySelectorAll<HTMLButtonElement>('[data-attr]').forEach((b) => {
+    b.onclick = () => game.raiseAttr(b.dataset.attr as (typeof ATTRS)[number]['id']);
+  });
   $('gear-close').onclick = () => document.body.classList.remove('gear-open');
-  $('btn-bag').textContent = `Rucksack ${game.bag.length}/${game.bagSize}`;
+  const bagBtn = $('btn-bag');
+  bagBtn.textContent = free ? `Held ● ${free}` : `Held ${game.bag.length}/${game.bagSize}`;
+  bagBtn.classList.toggle('alert', free > 0);
   for (const slot of SLOT_ORDER) {
     const it = game.equipment[slot];
     const row = document.createElement('div');
