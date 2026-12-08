@@ -42,6 +42,7 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 ## Roadmap
 
 - [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
-- [ ] Talentbäume und weitere Klassen
+- [x] Prozedurale Chiptune-Musik und Soundeffekte (Web Audio)
+- [ ] Talentbäume
 - [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter

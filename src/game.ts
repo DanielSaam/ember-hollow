@@ -1,6 +1,7 @@
 import * as ROT from 'rot-js';
 import { SPRITES, FLOORS, TILE } from './sprites';
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
+import type { Sfx } from './audio';
 import { randomItem, starterWeapon, sumStats, RARITY, type Item, type Slot } from './loot';
 
 export const MAP_W = 60;
@@ -124,6 +125,7 @@ export class Game {
   private seenMonsters = new Set<Actor>();
   private spottedNew = false;
   onChange: () => void = () => {};
+  sfx: (s: Sfx) => void = () => {};
 
   private fov = new ROT.FOV.PreciseShadowcasting((x, y) => this.inBounds(x, y) && this.map[this.idx(x, y)] !== T.Wall);
 
@@ -312,6 +314,7 @@ export class Game {
             this.pickup();
           }
           this.flash(target.x, target.y, '#e67e22');
+          this.sfx('charge');
           this.attack(this.player, target, 1.6);
           return true;
         },
@@ -323,6 +326,7 @@ export class Game {
           const targets = this.monsters.filter((m) => this.dist(m, this.player) === 1);
           if (!targets.length) return this.fail('Keine Gegner neben dir.');
           this.flashAround(1, '#e67e22');
+          this.sfx('fire');
           for (const t of targets) {
             this.attack(this.player, t, 1.0);
             if (t.hp > 0) t.burn = 3;
@@ -347,6 +351,7 @@ export class Game {
           const targets = this.monsters.filter((m) => this.dist(m, this.player) <= 2 && this.isVisible(m.x, m.y));
           if (!targets.length) return this.fail('Keine Gegner in der Nähe.');
           this.flashAround(2, '#e67e22');
+          this.sfx('fire');
           for (const t of targets) {
             this.attack(this.player, t, 1.0);
             if (t.hp > 0) t.burn = 3;
@@ -375,6 +380,7 @@ export class Game {
             }
           if (!best) return this.fail('Kein freier Platz in Sicht.');
           this.flash(p.x, p.y, '#5dade2');
+          this.sfx('blink');
           p.x = best[0];
           p.y = best[1];
           this.flash(p.x, p.y, '#5dade2');
@@ -432,6 +438,7 @@ export class Game {
     const target = this.nearestVisibleMonster(7);
     if (!target) return this.fail('Kein sichtbares Ziel.');
     this.flash(target.x, target.y, '#f6d55c');
+    this.sfx('bolt');
     this.attack(this.player, target, mult);
     return true;
   }
@@ -439,11 +446,13 @@ export class Game {
   private healAbility(pct: number) {
     if (this.player.hp >= this.player.maxHp) return this.fail('Du bist unverletzt.');
     this.heal(Math.round(this.player.maxHp * pct));
+    this.sfx('heal');
     return true;
   }
 
   private stun(m: Actor, turns: number) {
     m.stun = Math.max(m.stun, turns);
+    this.sfx('stun');
     this.floater(m.x, m.y, 'BETÄUBT', '#9aa4b0');
   }
 
@@ -525,6 +534,7 @@ export class Game {
       return;
     }
     this.potions--;
+    this.sfx('potion');
     this.heal(Math.round(this.player.maxHp * 0.5));
     this.endTurn();
   }
@@ -547,6 +557,7 @@ export class Game {
     if (!this.isWalkable(nx, ny)) return;
     this.player.x = nx;
     this.player.y = ny;
+    this.sfx('step');
     this.pickup();
     if (this.onStairs) {
       this.travel = null;
@@ -627,6 +638,7 @@ export class Game {
       return;
     }
     this.depth++;
+    this.sfx('descend');
     if (this.depth > this.meta.bestDepth) {
       this.meta.bestDepth = this.depth;
       saveMeta(this.meta);
@@ -642,12 +654,14 @@ export class Game {
     if (this.potionsOnFloor.has(i)) {
       this.potionsOnFloor.delete(i);
       this.potions++;
+      this.sfx('pickup');
       this.travel = null;
       this.msg('Du findest einen Heiltrank.', '#d98c8c');
     }
     const item = this.itemsOnFloor.get(i);
     if (item) {
       this.travel = null;
+      this.sfx('pickup');
       if (!this.equipment[item.slot]) {
         this.itemsOnFloor.delete(i);
         this.equipment[item.slot] = item;
@@ -725,6 +739,7 @@ export class Game {
     const crit = ROT.RNG.getUniform() * 100 < a.crit;
     if (crit) dmg = Math.round(dmg * 1.5);
     d.hp -= dmg;
+    this.sfx(d.isPlayer ? 'hurt' : crit ? 'crit' : 'hit');
     this.floater(d.x, d.y, crit ? `${dmg}!` : `${dmg}`, d.isPlayer ? '#ff6b5b' : crit ? '#f6d55c' : '#ffffff');
     if (a.isPlayer) this.msg(`Du triffst ${d.name}: ${dmg} Schaden${crit ? ' (kritisch!)' : ''}.`);
     else this.msg(`${a.name} trifft dich: ${dmg} Schaden${crit ? ' (kritisch!)' : ''}.`, '#ff8a7a');
@@ -749,6 +764,7 @@ export class Game {
       return;
     }
     this.monsters = this.monsters.filter((m) => m !== d);
+    this.sfx('kill');
     this.bones.add(this.idx(d.x, d.y));
     this.kills++;
     const shards = this.gainShards(Math.max(1, Math.round(d.xp / 3)) + (d.sprite === 'boss' ? 15 : 0));
@@ -792,12 +808,14 @@ export class Game {
       this.recalcStats();
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.3));
       this.floater(this.player.x, this.player.y, 'STUFE!', '#f6d55c');
+      this.sfx('levelup');
       this.msg(`Stufe ${this.level} erreicht! Du fühlst dich stärker.`, '#f6d55c');
     }
   }
 
   private die(by: string) {
     this.state = 'dead';
+    this.sfx('gameover');
     this.deathCause = by;
     this.meta.totalKills += this.kills;
     this.meta.shards += this.shards;
@@ -855,6 +873,7 @@ export class Game {
 
     if (m.ai === 'ranged' && seen && d > 1 && d <= m.range) {
       this.flash(this.player.x, this.player.y, '#8e44ad');
+      this.sfx('zap');
       this.attack(m, this.player, 1);
       return;
     }

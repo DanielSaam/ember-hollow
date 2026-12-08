@@ -1,5 +1,6 @@
 import './style.css';
 import { Game } from './game';
+import { audio } from './audio';
 import { TILE, SPRITES } from './sprites';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
@@ -259,12 +260,18 @@ function renderCamp() {
     </div>`;
   camp.querySelectorAll<HTMLButtonElement>('[data-class]').forEach((b) => {
     b.onclick = () => {
-      if (chooseClass(m, b.dataset.class!)) renderCamp();
+      if (chooseClass(m, b.dataset.class!)) {
+        audio.play('buy');
+        renderCamp();
+      }
     };
   });
   camp.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) => {
     b.onclick = () => {
-      if (buyUpgrade(m, b.dataset.upgrade!)) renderCamp();
+      if (buyUpgrade(m, b.dataset.upgrade!)) {
+        audio.play('buy');
+        renderCamp();
+      }
     };
   });
   $('camp-back').onclick = closeCamp;
@@ -349,6 +356,29 @@ $('btn-potion').onclick = () => game.drinkPotion();
 $('btn-wait').onclick = () => game.wait();
 $('btn-stairs').onclick = () => game.descend();
 $('btn-bag').onclick = () => document.body.classList.add('gear-open');
+
+// ---------- audio ----------
+game.sfx = (name) => audio.play(name);
+// Browsers (especially on phones) only allow audio after a user gesture.
+const unlockAudio = () => audio.unlock();
+window.addEventListener('pointerdown', unlockAudio, { capture: true });
+window.addEventListener('keydown', unlockAudio, { capture: true });
+
+function renderAudioToggles() {
+  const music = $('btn-music');
+  const sfx = $('btn-sfx');
+  music.setAttribute('aria-pressed', String(audio.musicOn));
+  sfx.setAttribute('aria-pressed', String(audio.sfxOn));
+}
+$('btn-music').onclick = () => {
+  audio.setMusic(!audio.musicOn);
+  renderAudioToggles();
+};
+$('btn-sfx').onclick = () => {
+  audio.setSfx(!audio.sfxOn);
+  renderAudioToggles();
+};
+renderAudioToggles();
 
 // ---------- render loop ----------
 let last = performance.now();

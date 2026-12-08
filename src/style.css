@@ -189,3 +189,13 @@ canvas { touch-action: none; }
   .upgrade button { width: auto; min-width: 92px; flex: none; }
   .card img { width: 48px; height: 48px; }
 }
+
+/* ---------- audio toggles ---------- */
+.head-right { display: flex; align-items: center; gap: 8px; }
+.toggle { padding: 4px 8px; font-size: 12px; }
+.toggle[aria-pressed='false'] { opacity: 0.5; text-decoration: line-through; }
+@media (max-width: 760px) {
+  .toggle { padding: 2px 6px; font-size: 11px; min-height: 30px; }
+  .head-right { gap: 4px; }
+  #depth { font-size: 12px; }
+}
