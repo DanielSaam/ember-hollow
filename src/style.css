@@ -61,3 +61,17 @@ kbd { background: #0b0910; border: 1px solid var(--border); padding: 0 5px; font
 @media (max-width: 860px) {
   #side { flex: 1 1 100%; }
 }
+.row.sub { color: #8a8296; margin-top: 2px; }
+#gear h3 { margin: 4px 0 6px; font-size: 13px; color: var(--glow); font-weight: normal; text-transform: uppercase; letter-spacing: 1px; }
+#gear h3:not(:first-child) { margin-top: 10px; }
+.slot { display: flex; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.slabel { width: 56px; flex: none; color: #8a8296; }
+.iname { display: block; font-size: 12px; }
+.istats, .idiff { display: block; font-size: 11px; color: #8a8296; }
+.idiff b { font-weight: normal; margin-right: 4px; }
+.idiff .up { color: #5fae4e; }
+.idiff .down { color: #ff6b5b; }
+.empty { font-size: 12px; color: #5c5468; }
+.bagrow { display: flex; gap: 4px; margin-bottom: 4px; }
+.bagitem { flex: 1; text-align: left; padding: 4px 6px; }
+.drop { padding: 0 8px; color: #8a8296; }

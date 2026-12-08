@@ -15,6 +15,7 @@ Ein rundenbasiertes Roguelite für den Browser. Als Glutklinge steigst du in die
 | Warten | Leertaste |
 | Treppe hinab | Enter |
 | Maus / Touch | Feld antippen: ein Schritt dorthin oder Angriff |
+| Loot | Drüberlaufen hebt auf; im Rucksack antippen zum Anlegen, × zum Wegwerfen |
 
 ## Entwicklung
 
@@ -32,5 +33,5 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 
 - [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
 - [ ] Talentbäume und weitere Klassen
-- [ ] Ausrüstung und Loot mit zufälligen Affixen, Inventar
+- [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
 - [ ] Meta-Progression: freischaltbare Klassen und dauerhafte Boni

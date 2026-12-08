@@ -1,6 +1,7 @@
 import './style.css';
 import { Game, VIEW_W, VIEW_H } from './game';
 import { TILE } from './sprites';
+import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -24,7 +25,9 @@ function renderHud() {
   $('stats').innerHTML = `
     ${bar(p.hp, p.maxHp, '#c0392b', `LP ${Math.max(0, p.hp)} / ${p.maxHp}`)}
     ${bar(p.xp, game.xpNext, '#b7862f', `Stufe ${game.level} · EP ${p.xp} / ${game.xpNext}`)}
-    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span></div>`;
+    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span></div>
+    <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>`;
+  renderGear();
 
   const ab = $('abilities');
   ab.innerHTML = '';
@@ -51,6 +54,53 @@ function renderHud() {
     .join('');
 
   renderOverlay();
+}
+
+function itemLabel(it: Item) {
+  return `<span class="iname" style="color:${RARITY[it.rarity].color}">${it.name}</span>
+    <span class="istats">${formatStats(it.stats).join(' · ') || 'keine Werte'}</span>`;
+}
+
+function renderGear() {
+  const gear = $('gear');
+  gear.innerHTML = '<h3>Ausrüstung</h3>';
+  for (const slot of SLOT_ORDER) {
+    const it = game.equipment[slot];
+    const row = document.createElement('div');
+    row.className = 'slot';
+    row.innerHTML = `<span class="slabel">${SLOT_LABEL[slot]}</span><div>${it ? itemLabel(it) : '<span class="empty">leer</span>'}</div>`;
+    if (it) row.title = `${it.name} (${RARITY[it.rarity].name})\n${formatStats(it.stats, true).join('\n')}`;
+    gear.appendChild(row);
+  }
+  const h = document.createElement('h3');
+  h.textContent = `Rucksack ${game.bag.length}/${game.bagSize}`;
+  gear.appendChild(h);
+  if (!game.bag.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = 'Leer. Besiege Gegner, um Beute zu finden.';
+    gear.appendChild(e);
+  }
+  game.bag.forEach((it, i) => {
+    const row = document.createElement('div');
+    row.className = 'bagrow';
+    const diff = diffStats(it, game.equipment[it.slot]);
+    const diffText = formatStats(diff, true).join('\n') || 'keine Änderung';
+    const equip = document.createElement('button');
+    equip.className = 'bagitem';
+    equip.innerHTML = `${itemLabel(it)}<span class="idiff">${formatStats(diff)
+      .map((t) => `<b class="${t.startsWith('+') ? 'up' : 'down'}">${t}</b>`)
+      .join(' ')}</span>`;
+    equip.title = `${SLOT_LABEL[it.slot]} · ${RARITY[it.rarity].name}\nAnlegen, im Vergleich zur aktuellen Ausrüstung:\n${diffText}`;
+    equip.onclick = () => game.equip(i);
+    const drop = document.createElement('button');
+    drop.className = 'drop';
+    drop.textContent = '×';
+    drop.title = 'Wegwerfen';
+    drop.onclick = () => game.discard(i);
+    row.append(equip, drop);
+    gear.appendChild(row);
+  });
 }
 
 function renderOverlay() {

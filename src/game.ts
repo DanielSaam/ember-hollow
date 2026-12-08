@@ -1,6 +1,7 @@
 import * as ROT from 'rot-js';
 import { SPRITES, FLOORS, TILE } from './sprites';
 import { loadMeta, saveMeta, type Meta } from './meta';
+import { randomItem, starterWeapon, sumStats, RARITY, type Item, type Slot } from './loot';
 
 export const MAP_W = 60;
 export const MAP_H = 40;
@@ -29,6 +30,9 @@ export interface Actor {
   range: number;
   awake: boolean;
   burn: number;
+  crit: number; // % chance
+  leech: number; // % of damage dealt healed
+  ignite: number; // % chance to set the target on fire
 }
 
 export interface Ability {
@@ -88,6 +92,13 @@ export class Game {
   floorVariant = new Uint8Array(MAP_W * MAP_H);
   bones = new Set<number>();
   potionsOnFloor = new Set<number>();
+  itemsOnFloor = new Map<number, Item>();
+  equipment: Record<Slot, Item | null> = { weapon: null, armor: null, amulet: null };
+  bag: Item[] = [];
+  readonly bagSize = 8;
+  baseAtk = 4;
+  baseDef = 1;
+  baseMaxHp = 40;
   monsters: Actor[] = [];
   player!: Actor;
   abilities: Ability[] = [];
@@ -139,8 +150,14 @@ export class Game {
     ROT.RNG.setSeed(Date.now());
     this.player = {
       name: 'Du', sprite: 'player', x: 0, y: 0, hp: 40, maxHp: 40, atk: 6, def: 1, xp: 0,
-      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0,
+      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0, crit: 10, leech: 0, ignite: 0,
     };
+    this.baseAtk = 4;
+    this.baseDef = 1;
+    this.baseMaxHp = 40;
+    this.equipment = { weapon: starterWeapon(), armor: null, amulet: null };
+    this.bag = [];
+    this.recalcStats();
     this.depth = 1;
     this.level = 1;
     this.xpNext = 15;
@@ -164,6 +181,7 @@ export class Game {
     this.explored.fill(0);
     this.bones.clear();
     this.potionsOnFloor.clear();
+    this.itemsOnFloor.clear();
     this.monsters = [];
     const digger = new ROT.Map.Digger(MAP_W, MAP_H, { dugPercentage: 0.35, roomWidth: [4, 9], roomHeight: [3, 7] });
     digger.create((x, y, v) => {
@@ -196,7 +214,7 @@ export class Game {
         const r = ROT.RNG.getItem(others)!;
         const x = ROT.RNG.getUniformInt(r.getLeft(), r.getRight());
         const y = ROT.RNG.getUniformInt(r.getTop(), r.getBottom());
-        if (this.map[this.idx(x, y)] === T.Floor && !this.monsterAt(x, y) && !this.potionsOnFloor.has(this.idx(x, y))) return [x, y];
+        if (this.map[this.idx(x, y)] === T.Floor && !this.monsterAt(x, y) && this.isFreeForLoot(x, y)) return [x, y];
       }
       return null;
     };
@@ -229,6 +247,11 @@ export class Game {
       const spot = randomSpot();
       if (spot) this.potionsOnFloor.add(this.idx(spot[0], spot[1]));
     }
+    const itemCount = ROT.RNG.getUniformInt(1, 2);
+    for (let i = 0; i < itemCount; i++) {
+      const spot = randomSpot();
+      if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth));
+    }
     this.computeFov();
   }
 
@@ -239,6 +262,7 @@ export class Game {
       hp: Math.round(def.hp * scale), maxHp: Math.round(def.hp * scale),
       atk: Math.round(def.atk * (1 + 0.12 * (this.depth - 1))), def: def.def + Math.floor((this.depth - 1) / 3),
       xp: Math.round(def.xp * scale), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false, burn: 0,
+      crit: 8, leech: 0, ignite: 0,
     });
   }
 
@@ -449,18 +473,100 @@ export class Game {
       this.potions++;
       this.msg('Du findest einen Heiltrank. [5] zum Trinken.', '#d98c8c');
     }
+    const item = this.itemsOnFloor.get(i);
+    if (item) {
+      if (!this.equipment[item.slot]) {
+        this.itemsOnFloor.delete(i);
+        this.equipment[item.slot] = item;
+        this.recalcStats();
+        this.msg(`Du legst ${item.name} an.`, RARITY[item.rarity].color);
+      } else if (this.bag.length < this.bagSize) {
+        this.itemsOnFloor.delete(i);
+        this.bag.push(item);
+        this.msg(`Aufgehoben: ${item.name} (${RARITY[item.rarity].name}).`, RARITY[item.rarity].color);
+      } else {
+        this.msg(`Dein Rucksack ist voll. ${item.name} bleibt liegen.`, '#8a8296');
+      }
+    }
+  }
+
+  // ---------- items ----------
+  private isFreeForLoot(x: number, y: number) {
+    const i = this.idx(x, y);
+    return this.map[i] === T.Floor && !this.potionsOnFloor.has(i) && !this.itemsOnFloor.has(i);
+  }
+
+  /** Free floor tile at or next to (x, y) for a drop, or null. */
+  private dropSpot(x: number, y: number) {
+    for (let r = 0; r <= 2; r++)
+      for (let dy = -r; dy <= r; dy++)
+        for (let dx = -r; dx <= r; dx++)
+          if (this.inBounds(x + dx, y + dy) && this.isFreeForLoot(x + dx, y + dy)) return [x + dx, y + dy];
+    return null;
+  }
+
+  /** Equip an item from the bag, swapping the currently worn one into the bag. Costs no turn. */
+  equip(bagIndex: number) {
+    if (this.state !== 'playing') return;
+    const item = this.bag[bagIndex];
+    if (!item) return;
+    const old = this.equipment[item.slot];
+    this.equipment[item.slot] = item;
+    this.bag.splice(bagIndex, 1);
+    if (old) this.bag.splice(bagIndex, 0, old);
+    this.recalcStats();
+    this.msg(`Du legst ${item.name} an.`, RARITY[item.rarity].color);
+    this.onChange();
+  }
+
+  /** Drop an item from the bag onto the floor. */
+  discard(bagIndex: number) {
+    if (this.state !== 'playing') return;
+    const item = this.bag[bagIndex];
+    if (!item) return;
+    this.bag.splice(bagIndex, 1);
+    const spot = this.dropSpot(this.player.x, this.player.y);
+    if (spot && !(spot[0] === this.player.x && spot[1] === this.player.y)) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), item);
+    this.msg(`Du lässt ${item.name} fallen.`, '#8a8296');
+    this.onChange();
+  }
+
+  recalcStats() {
+    const p = this.player;
+    const g = sumStats(Object.values(this.equipment));
+    const oldMax = p.maxHp;
+    p.atk = this.baseAtk + g.atk;
+    p.def = this.baseDef + g.def;
+    p.maxHp = this.baseMaxHp + g.hp;
+    p.crit = 10 + g.crit;
+    p.leech = g.leech;
+    p.ignite = g.burn;
+    // Keep the same fraction of health so gear swaps can't be used to heal.
+    if (oldMax > 0 && oldMax !== p.maxHp) p.hp = Math.max(1, Math.round((p.hp * p.maxHp) / oldMax));
+    p.hp = Math.min(p.hp, p.maxHp);
   }
 
   // ---------- combat ----------
   private attack(a: Actor, d: Actor, mult = 1) {
     let dmg = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)) - d.def);
-    const crit = ROT.RNG.getUniform() < 0.1;
+    const crit = ROT.RNG.getUniform() * 100 < a.crit;
     if (crit) dmg = Math.round(dmg * 1.5);
     d.hp -= dmg;
     this.floater(d.x, d.y, crit ? `${dmg}!` : `${dmg}`, d.isPlayer ? '#ff6b5b' : crit ? '#f6d55c' : '#ffffff');
     if (a.isPlayer) this.msg(`Du triffst ${d.name}: ${dmg} Schaden${crit ? ' (kritisch!)' : ''}.`);
     else this.msg(`${a.name} trifft dich: ${dmg} Schaden${crit ? ' (kritisch!)' : ''}.`, '#ff8a7a');
     if (!d.isPlayer) d.awake = true;
+    if (a.leech > 0) {
+      const healed = Math.min(a.maxHp - a.hp, Math.round((dmg * a.leech) / 100));
+      if (healed > 0) {
+        a.hp += healed;
+        this.floater(a.x, a.y, `+${healed}`, '#5fae4e');
+      }
+    }
+    if (d.hp > 0 && a.ignite > 0 && ROT.RNG.getUniform() * 100 < a.ignite) {
+      d.burn = 3;
+      if (a.isPlayer) this.msg(`${d.name} fängt Feuer!`, '#e67e22');
+    }
     if (d.hp <= 0) this.kill(d, a.name);
   }
 
@@ -474,6 +580,24 @@ export class Game {
     this.kills++;
     this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP)`, '#e6b35c');
     this.gainXp(d.xp);
+    this.dropLoot(d);
+  }
+
+  private dropLoot(d: Actor) {
+    const boss = d.sprite === 'boss';
+    const chance = boss ? 1 : d.sprite === 'brute' ? 0.4 : 0.2;
+    if (ROT.RNG.getUniform() < chance) {
+      const spot = this.dropSpot(d.x, d.y);
+      if (spot) {
+        const item = randomItem(this.depth, boss ? 2 : 0);
+        this.itemsOnFloor.set(this.idx(spot[0], spot[1]), item);
+        this.floater(spot[0], spot[1], RARITY[item.rarity].name, RARITY[item.rarity].color);
+      }
+    }
+    if (ROT.RNG.getUniform() < 0.08) {
+      const spot = this.dropSpot(d.x, d.y);
+      if (spot) this.potionsOnFloor.add(this.idx(spot[0], spot[1]));
+    }
   }
 
   private gainXp(xp: number) {
@@ -482,9 +606,10 @@ export class Game {
       this.player.xp -= this.xpNext;
       this.level++;
       this.xpNext = Math.round(this.xpNext * 1.5);
-      this.player.maxHp += 8;
-      this.player.atk += 1;
-      if (this.level % 3 === 0) this.player.def += 1;
+      this.baseMaxHp += 8;
+      this.baseAtk += 1;
+      if (this.level % 3 === 0) this.baseDef += 1;
+      this.recalcStats();
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.3));
       this.floater(this.player.x, this.player.y, 'STUFE!', '#f6d55c');
       this.msg(`Stufe ${this.level} erreicht! Du fühlst dich stärker.`, '#f6d55c');
@@ -599,6 +724,16 @@ export class Game {
         if (this.bones.has(i)) ctx.drawImage(SPRITES.bones, px, py, TILE, TILE);
         if (this.visible[i]) {
           if (this.potionsOnFloor.has(i)) ctx.drawImage(SPRITES.potion, px, py, TILE, TILE);
+          const item = this.itemsOnFloor.get(i);
+          if (item) {
+            ctx.fillStyle = RARITY[item.rarity].color;
+            ctx.globalAlpha = 0.28;
+            ctx.beginPath();
+            ctx.ellipse(px + TILE / 2, py + TILE * 0.78, TILE * 0.42, TILE * 0.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.drawImage(SPRITES[item.slot], px, py, TILE, TILE);
+          }
         } else {
           ctx.fillStyle = 'rgba(11, 9, 16, 0.6)';
           ctx.fillRect(px, py, TILE, TILE);
