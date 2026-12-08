@@ -1,6 +1,6 @@
 import * as ROT from 'rot-js';
 
-export type Slot = 'weapon' | 'armor' | 'amulet';
+export type Slot = 'weapon' | 'armor' | 'helm' | 'amulet';
 export type StatKey = 'atk' | 'def' | 'hp' | 'crit' | 'leech' | 'burn';
 export type Stats = Partial<Record<StatKey, number>>;
 
@@ -8,12 +8,14 @@ export interface Item {
   id: number;
   slot: Slot;
   name: string;
+  /** Base item name, e.g. "Kettenhemd" (decides how it looks on the player). */
+  base?: string;
   rarity: number; // 0 Gewöhnlich, 1 Magisch, 2 Selten, 3 Episch
   stats: Stats;
 }
 
-export const SLOT_LABEL: Record<Slot, string> = { weapon: 'Waffe', armor: 'Rüstung', amulet: 'Amulett' };
-export const SLOT_ORDER: Slot[] = ['weapon', 'armor', 'amulet'];
+export const SLOT_LABEL: Record<Slot, string> = { weapon: 'Waffe', armor: 'Rüstung', helm: 'Helm', amulet: 'Amulett' };
+export const SLOT_ORDER: Slot[] = ['weapon', 'helm', 'armor', 'amulet'];
 
 export const RARITY = [
   { name: 'Gewöhnlich', color: '#cfc6b8' },
@@ -57,6 +59,10 @@ const BASES: Base[] = [
   { name: 'Kettenhemd', slot: 'armor', minDepth: 2, stats: { def: 2 } },
   { name: 'Schuppenpanzer', slot: 'armor', minDepth: 4, stats: { def: 3, hp: 5 } },
   { name: 'Glutplatte', slot: 'armor', minDepth: 6, stats: { def: 4, hp: 10 } },
+  { name: 'Lederkappe', slot: 'helm', minDepth: 1, stats: { def: 1 } },
+  { name: 'Eisenhelm', slot: 'helm', minDepth: 2, stats: { def: 1, hp: 4 } },
+  { name: 'Hörnerhelm', slot: 'helm', minDepth: 4, stats: { def: 2, hp: 6 } },
+  { name: 'Glutkrone', slot: 'helm', minDepth: 6, stats: { def: 2, crit: 6 } },
   { name: 'Knochenamulett', slot: 'amulet', minDepth: 1, stats: {} },
   { name: 'Glutanhänger', slot: 'amulet', minDepth: 3, stats: { burn: 5 } },
 ];
@@ -72,9 +78,9 @@ const r = (a: number, b: number) => ROT.RNG.getUniformInt(Math.round(a), Math.ro
 
 const AFFIXES: AffixDef[] = [
   { stat: 'atk', suffix: 'der Wut', roll: (d) => r(1 + d / 3, 2 + d / 2), slots: ['weapon', 'amulet'] },
-  { stat: 'def', suffix: 'des Steins', roll: (d) => r(1, 1 + d / 3), slots: ['armor', 'amulet'] },
-  { stat: 'hp', suffix: 'des Bären', roll: (d) => r(4 + 2 * d, 8 + 4 * d), slots: ['armor', 'amulet', 'weapon'] },
-  { stat: 'crit', suffix: 'der Präzision', roll: (d) => r(3, 6 + d), slots: ['weapon', 'amulet'] },
+  { stat: 'def', suffix: 'des Steins', roll: (d) => r(1, 1 + d / 3), slots: ['armor', 'helm', 'amulet'] },
+  { stat: 'hp', suffix: 'des Bären', roll: (d) => r(4 + 2 * d, 8 + 4 * d), slots: ['armor', 'helm', 'amulet', 'weapon'] },
+  { stat: 'crit', suffix: 'der Präzision', roll: (d) => r(3, 6 + d), slots: ['weapon', 'helm', 'amulet'] },
   { stat: 'leech', suffix: 'des Vampirs', roll: (d) => r(4, 8 + d), slots: ['weapon', 'amulet'] },
   { stat: 'burn', suffix: 'der Glut', roll: (d) => r(10, 15 + 3 * d), slots: ['weapon', 'amulet', 'armor'] },
 ];
@@ -116,7 +122,7 @@ export function makeItem(base: Base, rarity: number, depth: number): Item {
   let name = base.name;
   if (chosen.length) name += ' ' + chosen[0].suffix;
   if (rarity === 3) name = `${ROT.RNG.getItem(EPIC_TITLES)} ${name}`;
-  return { id: nextId++, slot: base.slot, name, rarity, stats };
+  return { id: nextId++, slot: base.slot, name, base: base.name, rarity, stats };
 }
 
 /** A random item appropriate for this depth. */
@@ -154,4 +160,10 @@ export function diffStats(item: Item, current: Item | null): Stats {
     if (d) out[k] = d;
   }
   return out;
+}
+
+/** Base name of an item (older saved items only have the full name). */
+export function baseOf(item: Item | null | undefined) {
+  if (!item) return undefined;
+  return item.base ?? BASES.find((b) => item.name.includes(b.name))?.name;
 }

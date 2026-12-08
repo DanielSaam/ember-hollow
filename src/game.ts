@@ -1,8 +1,8 @@
 import * as ROT from 'rot-js';
-import { SPRITES, FLOORS, TILE } from './sprites';
+import { SPRITES, FLOORS, TILE, composePlayer } from './sprites';
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import type { Sfx } from './audio';
-import { randomItem, starterWeapon, sumStats, RARITY, type Item, type Slot } from './loot';
+import { randomItem, starterWeapon, sumStats, baseOf, RARITY, type Item, type Slot } from './loot';
 
 export const MAP_W = 60;
 export const MAP_H = 40;
@@ -95,7 +95,7 @@ export class Game {
   bones = new Set<number>();
   potionsOnFloor = new Set<number>();
   itemsOnFloor = new Map<number, Item>();
-  equipment: Record<Slot, Item | null> = { weapon: null, armor: null, amulet: null };
+  equipment: Record<Slot, Item | null> = { weapon: null, armor: null, helm: null, amulet: null };
   bag: Item[] = [];
   readonly bagSize = 8;
   baseAtk = 4;
@@ -176,7 +176,7 @@ export class Game {
     this.baseDef = cls.def + up('def');
     this.baseMaxHp = cls.hp + 6 * up('hp');
     this.player.hp = this.player.maxHp = this.baseMaxHp;
-    this.equipment = { weapon: starterWeapon(), armor: null, amulet: null };
+    this.equipment = { weapon: starterWeapon(), armor: null, helm: null, amulet: null };
     this.bag = [];
     this.recalcStats();
     this.depth = 1;
@@ -1024,6 +1024,20 @@ export class Game {
     this.flashes.push({ x, y, color, age: 0 });
   }
 
+  /** The player's sprite with all worn equipment drawn on. */
+  playerSprite() {
+    const e = this.equipment;
+    return composePlayer({
+      classId: this.classDef.id,
+      weapon: baseOf(e.weapon),
+      armor: baseOf(e.armor),
+      armorRarity: e.armor?.rarity,
+      helm: baseOf(e.helm),
+      amulet: baseOf(e.amulet),
+      amuletRarity: e.amulet?.rarity,
+    });
+  }
+
   // ---------- minimap ----------
   /** Draws the explored map at `px` pixels per tile; important points are drawn larger. */
   drawMinimap(ctx: CanvasRenderingContext2D, px: number, blink: boolean) {
@@ -1143,7 +1157,15 @@ export class Game {
 
     if (this.state !== 'dead') {
       const [px, py] = toScreen(this.player.x, this.player.y);
-      ctx.drawImage(SPRITES[this.player.sprite], px, py, TILE, TILE);
+      // Epic gear gives the player a faint violet glow.
+      if (Object.values(this.equipment).some((it) => it && it.rarity === 3)) {
+        const pulse = 0.18 + 0.08 * Math.sin(performance.now() / 300);
+        ctx.fillStyle = `rgba(192, 132, 252, ${pulse})`;
+        ctx.beginPath();
+        ctx.ellipse(px + TILE / 2, py + TILE * 0.55, TILE * 0.5, TILE * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.drawImage(this.playerSprite(), px, py, TILE, TILE);
     }
 
     // Short-lived tile flashes (ability hits, ranged attacks).

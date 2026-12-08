@@ -220,3 +220,102 @@ function makeFloor(seed: number): HTMLCanvasElement {
 export const SPRITES: Record<string, HTMLCanvasElement> = {};
 for (const [k, v] of Object.entries(ART)) SPRITES[k] = fromArt(v);
 export const FLOORS = [0, 1, 2, 3].map(makeFloor);
+
+// ---------- paper-doll player ----------
+// The player sprite is composed from layers so worn equipment is visible.
+// Layer art uses palette letters; A/B/R/T/L are placeholders filled per item or class.
+
+export interface PlayerLook {
+  classId: string;
+  armor?: string; // base item names
+  armorRarity?: number;
+  helm?: string;
+  weapon?: string;
+  amulet?: string;
+  amuletRarity?: number;
+}
+
+const RARITY_TRIM = ['', '#5dade2', '#f6d55c', '#c084fc'];
+
+const BODY = ['..NNNN..', '.NssssN.', '.skssks.', '..ssss..', '.TTTTTT.', 's.TTTT.s', '..LLLL..', '..N..N..'];
+
+const CLASS_COLORS: Record<string, { T: string; L: string }> = {
+  glutklinge: { T: '#e67e22', L: '#3d4a5c' },
+  funkenweber: { T: '#5dade2', L: '#2e5f8a' },
+  aschenwaechter: { T: '#6b6580', L: '#3d4a5c' },
+};
+
+const ARMOR_LAYERS: Record<string, { rows: string[]; A: string; B: string }> = {
+  Lederwams: { rows: ['.RAAAAR.', '..ABBA..', '..AAAA..'], A: '#8e5a3c', B: '#5a3825' },
+  Kettenhemd: { rows: ['.RABABR.', '..BABA..', '..ABAB..'], A: '#9aa4b0', B: '#5f6875' },
+  Schuppenpanzer: { rows: ['.RAAAAR.', '..BABA..', '..ABAB..'], A: '#3f8f7a', B: '#24584b' },
+  Glutplatte: { rows: ['.RAAAAR.', '..AyyA..', '..ABBA..'], A: '#7a2a22', B: '#3a1414' },
+};
+
+const HELM_LAYERS: Record<string, string[]> = {
+  Lederkappe: ['..NNNN..', '.NnnnnN.'],
+  Eisenhelm: ['..bbbb..', '.bBbbBb.', '.b....b.'],
+  Hörnerhelm: ['w.bbbb.w', 'wbBbbBbw', '.b....b.'],
+  Glutkrone: ['.y.yy.y.', '.yoyyoy.'],
+};
+const MAGE_HAT = ['...CC...', '.CCCCCC.'];
+
+const WEAPON_LAYERS: Record<string, string[]> = {
+  Kurzschwert: ['........', '.......w', '.......w', '.......w', '......bb', '.......n'],
+  Glutsäbel: ['........', '......y.', '.......o', '.......o', '......bb', '.......n'],
+  Streitkolben: ['......BB', '......BB', '.......n', '.......n', '.......n', '.......n'],
+  Aschenklinge: ['.......r', '......kr', '......kr', '......kr', '.....bbb', '.......n'],
+};
+
+const AMULET_COLORS: Record<string, string> = { Knochenamulett: '#ece6d6', Glutanhänger: '#e67e22' };
+
+const lookCache = new Map<string, HTMLCanvasElement>();
+
+export function composePlayer(look: PlayerLook): HTMLCanvasElement {
+  const key = JSON.stringify(look);
+  const hit = lookCache.get(key);
+  if (hit) return hit;
+
+  const grid: (string | null)[][] = Array.from({ length: PX }, () => Array(PX).fill(null));
+  const put = (rows: string[], extra: Record<string, string> = {}, yOff = 0) => {
+    rows.forEach((row, y) =>
+      [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        const col = extra[ch] ?? PALETTE[ch];
+        if (col) grid[y + yOff][x] = col;
+      }),
+    );
+  };
+
+  const cc = CLASS_COLORS[look.classId] ?? CLASS_COLORS.glutklinge;
+  put(BODY, cc);
+  const armor = look.armor ? ARMOR_LAYERS[look.armor] : undefined;
+  if (armor) {
+    const trim = RARITY_TRIM[look.armorRarity ?? 0] || armor.A;
+    put(armor.rows, { A: armor.A, B: armor.B, R: trim }, 4);
+  }
+  if (look.helm && HELM_LAYERS[look.helm]) put(HELM_LAYERS[look.helm]);
+  else if (look.classId === 'funkenweber') put(MAGE_HAT);
+  if (look.weapon && WEAPON_LAYERS[look.weapon]) put(WEAPON_LAYERS[look.weapon]);
+  if (look.amulet) {
+    grid[4][3] = AMULET_COLORS[look.amulet] ?? '#ece6d6';
+    grid[4][4] = RARITY_TRIM[look.amuletRarity ?? 0] || '#f6d55c';
+  }
+
+  const c = document.createElement('canvas');
+  c.width = PX;
+  c.height = PX;
+  const ctx = c.getContext('2d')!;
+  grid.forEach((row, y) =>
+    row.forEach((col, x) => {
+      if (!col) return;
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, 1, 1);
+    }),
+  );
+  lookCache.set(key, c);
+  return c;
+}
+
+// Floor sprite for helmets.
+SPRITES.helm = fromArt(['........', '........', '..bbbb..', '.bBbbBb.', '.bbbbbb.', '.b....b.', '.b....b.', '........']);

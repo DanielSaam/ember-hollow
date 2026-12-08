@@ -47,6 +47,7 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 - [x] Prozedurale Chiptune-Musik und Soundeffekte (Web Audio)
 - [x] Pause-Menü, automatisches Speichern und Fortsetzen von Läufen
 - [x] Minikarte mit Treppe, Loot, Tränken und sichtbaren Gegnern
+- [x] Sichtbare Ausrüstung an der Spielfigur (Waffe, Helm, Rüstung, Amulett), Helm-Slot
 - [ ] Talentbäume
 - [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter

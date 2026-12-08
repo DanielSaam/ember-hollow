@@ -140,7 +140,8 @@ function bindPress(el: HTMLElement, onTap: () => void, onHold: () => void) {
 
 function renderGear() {
   const gear = $('gear');
-  gear.innerHTML = '<div class="gear-head"><h3>Ausrüstung</h3><button id="gear-close" aria-label="Schließen">Zurück zum Spiel</button></div>';
+  gear.innerHTML = `<div class="gear-head"><h3>Ausrüstung</h3><button id="gear-close" aria-label="Schließen">Zurück zum Spiel</button></div>
+    <div class="doll"><img src="${game.playerSprite().toDataURL()}" alt="Deine Figur" /></div>`;
   $('gear-close').onclick = () => document.body.classList.remove('gear-open');
   $('btn-bag').textContent = `Rucksack ${game.bag.length}/${game.bagSize}`;
   for (const slot of SLOT_ORDER) {
