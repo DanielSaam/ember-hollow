@@ -1024,6 +1024,48 @@ export class Game {
     this.flashes.push({ x, y, color, age: 0 });
   }
 
+  // ---------- minimap ----------
+  /** Draws the explored map at `px` pixels per tile; important points are drawn larger. */
+  drawMinimap(ctx: CanvasRenderingContext2D, px: number, blink: boolean) {
+    const W = MAP_W * px;
+    const H = MAP_H * px;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(11, 9, 16, 0.78)';
+    ctx.fillRect(0, 0, W, H);
+    if (!this.player) return;
+    for (let y = 0; y < MAP_H; y++) {
+      for (let x = 0; x < MAP_W; x++) {
+        const i = this.idx(x, y);
+        if (!this.explored[i]) continue;
+        const t = this.map[i];
+        ctx.fillStyle = t === T.Wall ? '#2a2431' : this.visible[i] ? '#8f87a0' : '#575066';
+        ctx.fillRect(x * px, y * px, px, px);
+      }
+    }
+    // Camera frame.
+    const { cx, cy } = this.camera();
+    ctx.strokeStyle = 'rgba(207, 198, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx * px + 0.5, cy * px + 0.5, this.viewW * px - 1, this.viewH * px - 1);
+
+    const mark = (x: number, y: number, color: string, size = 3) => {
+      const off = Math.floor((size - 1) / 2);
+      ctx.fillStyle = '#0b0910';
+      ctx.fillRect((x - off) * px - 1, (y - off) * px - 1, size * px + 2, size * px + 2);
+      ctx.fillStyle = color;
+      ctx.fillRect((x - off) * px, (y - off) * px, size * px, size * px);
+    };
+    for (let i = 0; i < this.map.length; i++) {
+      if (this.map[i] === T.Stairs && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#f6d55c');
+    }
+    for (const i of this.potionsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#e0505a', 2);
+    for (const [i, it] of this.itemsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), RARITY[it.rarity].color, 2);
+    for (const m of this.monsters) {
+      if (this.isVisible(m.x, m.y)) mark(m.x, m.y, m.sprite === 'boss' ? '#ff2a2a' : '#d9443a', m.sprite === 'boss' ? 3 : 2);
+    }
+    mark(this.player.x, this.player.y, blink ? '#ffffff' : '#e67e22');
+  }
+
   // ---------- rendering ----------
   camera() {
     const cx = Math.max(0, Math.min(MAP_W - this.viewW, this.player.x - Math.floor(this.viewW / 2)));

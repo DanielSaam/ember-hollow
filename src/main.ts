@@ -9,6 +9,26 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 
 const $ = (id: string) => document.getElementById(id)!;
+
+// ---------- minimap ----------
+const MINI_PX = 3; // canvas pixels per map tile; CSS decides the on-screen size
+const minimap = document.getElementById('minimap') as HTMLCanvasElement;
+const miniCtx = minimap.getContext('2d')!;
+minimap.width = 60 * MINI_PX;
+minimap.height = 40 * MINI_PX;
+const MINI_KEY = 'ember-hollow-minimap-v1';
+let miniShown = localStorage.getItem(MINI_KEY) !== 'off';
+let miniBig = false;
+function applyMinimap() {
+  minimap.classList.toggle('hidden', !miniShown || game.state !== 'playing');
+  minimap.classList.toggle('big', miniBig);
+}
+function toggleMiniBig() {
+  miniBig = !miniBig;
+  applyMinimap();
+}
+minimap.addEventListener('pointerdown', (e) => e.stopPropagation());
+minimap.addEventListener('click', toggleMiniBig);
 const overlay = $('overlay');
 const game = new Game();
 
@@ -163,6 +183,7 @@ function renderGear() {
 }
 
 function renderOverlay() {
+  applyMinimap();
   const m = game.meta;
   const metaLine = `<p class="meta">Läufe ${m.runs} · Größte Tiefe ${m.bestDepth} · Höchste Stufe ${m.bestLevel} · Gegner besiegt ${m.totalKills}</p>`;
   const saved = game.savedRunInfo();
@@ -339,6 +360,8 @@ window.addEventListener('keydown', (ev) => {
   } else if (key === ' ' || key === '.' || ev.code === 'Numpad5') {
     ev.preventDefault();
     game.wait();
+  } else if (key === 'm') {
+    toggleMiniBig();
   } else if (key === 'Enter' || key === '>') {
     ev.preventDefault();
     game.descend();
@@ -407,6 +430,7 @@ function renderMenu() {
     <div class="menu-toggles">
       <button id="m-music" aria-pressed="${audio.musicOn}">♫ Musik ${audio.musicOn ? 'an' : 'aus'}</button>
       <button id="m-sfx" aria-pressed="${audio.sfxOn}">♪ Ton ${audio.sfxOn ? 'an' : 'aus'}</button>
+      <button id="m-map" aria-pressed="${miniShown}">▦ Karte ${miniShown ? 'an' : 'aus'}</button>
     </div>
     ${playing ? '<p class="menu-note">Dein Lauf wird nach jedem Zug automatisch gespeichert. Du kannst die App jederzeit schließen.</p>' : '<button id="m-close">Schließen</button>'}`;
   document.getElementById('m-resume')?.addEventListener('click', closeMenu);
@@ -429,6 +453,12 @@ function renderMenu() {
     audio.setMusic(!audio.musicOn);
     renderMenu();
   };
+  $('m-map').onclick = () => {
+    miniShown = !miniShown;
+    localStorage.setItem(MINI_KEY, miniShown ? 'on' : 'off');
+    applyMinimap();
+    renderMenu();
+  };
   $('m-sfx').onclick = () => {
     audio.setSfx(!audio.sfxOn);
     renderMenu();
@@ -442,6 +472,7 @@ menu.addEventListener('click', (e) => {
 // ---------- render loop ----------
 let last = performance.now();
 let travelClock = 0;
+let miniClock = 1;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -454,6 +485,11 @@ function frame(now: number) {
     }
   } else travelClock = 0;
   game.draw(ctx, dt);
+  miniClock += dt;
+  if (miniShown && game.state === 'playing' && miniClock > 0.12) {
+    miniClock = 0;
+    game.drawMinimap(miniCtx, MINI_PX, Math.floor(now / 400) % 2 === 0);
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

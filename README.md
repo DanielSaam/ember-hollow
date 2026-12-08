@@ -25,6 +25,7 @@ Danach startet das Spiel im Vollbild und funktioniert auch offline.
 | Wischen (Handy) | ein Schritt in die Richtung, auch diagonal |
 | Auf dich tippen | warten, auf der Treppe hinabsteigen |
 | Fähigkeit gedrückt halten | Beschreibung anzeigen |
+| Karte | M oder Minikarte antippen zum Vergrößern; im Menü ein-/ausblendbar |
 | ☰ Menü / Esc | Pause: Weiter, Ins Lager (Lauf wird gespeichert), Lauf aufgeben, Musik/Ton |
 | Loot | Drüberlaufen hebt auf; im Rucksack antippen zum Anlegen, × zum Wegwerfen |
 
@@ -45,6 +46,7 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 - [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
 - [x] Prozedurale Chiptune-Musik und Soundeffekte (Web Audio)
 - [x] Pause-Menü, automatisches Speichern und Fortsetzen von Läufen
+- [x] Minikarte mit Treppe, Loot, Tränken und sichtbaren Gegnern
 - [ ] Talentbäume
 - [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter
