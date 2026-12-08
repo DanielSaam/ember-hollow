@@ -24,6 +24,7 @@ const PALETTE: Record<string, string> = {
   e: '#5fae4e', // green
   E: '#2f6b2a', // dark green
   c: '#5dade2', // blue
+  C: '#2e5f8a', // dark blue
 };
 
 const ART: Record<string, string[]> = {
@@ -56,6 +57,26 @@ const ART: Record<string, string[]> = {
     '.sBooB.n',
     '..BBBB..',
     '..N..N..',
+  ],
+  mage: [
+    '...C....',
+    '..CcC...',
+    '.CCCCC..',
+    '..sks..y',
+    '.cCccCco',
+    '..cccc.n',
+    '..cCcc.n',
+    '.CC..CC.',
+  ],
+  tank: [
+    '..bbbb..',
+    '.bBBBBb.',
+    '.bbyybb.',
+    'rrBBBBbb',
+    'rorBBBbb',
+    'rrBBBBb.',
+    '..BBBB..',
+    '..NN.NN.',
   ],
   rat: [
     '........',

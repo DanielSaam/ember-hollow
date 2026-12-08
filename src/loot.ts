@@ -83,12 +83,12 @@ const EPIC_TITLES = ['Varns', 'Aschkönigs', 'Glutmutter', 'Ewige', 'Verlorene']
 
 let nextId = 1;
 
-function rollRarity(depth: number, minRarity: number) {
+function rollRarity(depth: number, minRarity: number, luck: number) {
   const weights: Record<string, number> = {
-    0: 50,
+    0: Math.max(10, 50 - luck * 10),
     1: 35,
-    2: 10 + depth * 2,
-    3: 2 + depth,
+    2: 10 + depth * 2 + luck * 5,
+    3: 2 + depth + luck * 3,
   };
   for (let i = 0; i < minRarity; i++) delete weights[i];
   return Number(ROT.RNG.getWeightedValue(weights));
@@ -120,13 +120,13 @@ export function makeItem(base: Base, rarity: number, depth: number): Item {
 }
 
 /** A random item appropriate for this depth. */
-export function randomItem(depth: number, minRarity = 0): Item {
+export function randomItem(depth: number, minRarity = 0, luck = 0): Item {
   const bases = BASES.filter((b) => b.minDepth <= depth);
   // Prefer the newest bases a bit so deeper floors feel rewarding.
   const weights: Record<string, number> = {};
   bases.forEach((b, i) => (weights[i] = 1 + Math.max(0, 3 - (depth - b.minDepth))));
   const base = bases[Number(ROT.RNG.getWeightedValue(weights))];
-  return makeItem(base, rollRarity(depth, minRarity), depth);
+  return makeItem(base, rollRarity(depth, minRarity, luck), depth);
 }
 
 export function starterWeapon(): Item {

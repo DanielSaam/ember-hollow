@@ -1,6 +1,6 @@
 import * as ROT from 'rot-js';
 import { SPRITES, FLOORS, TILE } from './sprites';
-import { loadMeta, saveMeta, type Meta } from './meta';
+import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import { randomItem, starterWeapon, sumStats, RARITY, type Item, type Slot } from './loot';
 
 export const MAP_W = 60;
@@ -28,6 +28,7 @@ export interface Actor {
   range: number;
   awake: boolean;
   burn: number;
+  stun: number;
   crit: number; // % chance
   leech: number; // % of damage dealt healed
   ignite: number; // % chance to set the target on fire
@@ -97,6 +98,9 @@ export class Game {
   baseAtk = 4;
   baseDef = 1;
   baseMaxHp = 40;
+  /** Glutsplitter collected this run; banked into meta on death. */
+  shards = 0;
+  classDef: ClassDef = CLASSES[0];
   monsters: Actor[] = [];
   player!: Actor;
   abilities: Ability[] = [];
@@ -153,13 +157,17 @@ export class Game {
   // ---------- run lifecycle ----------
   newRun() {
     ROT.RNG.setSeed(Date.now());
+    const cls = CLASSES.find((c) => c.id === this.meta.selectedClass) ?? CLASSES[0];
+    this.classDef = cls;
+    const up = (id: string) => rank(this.meta, id);
     this.player = {
-      name: 'Du', sprite: 'player', x: 0, y: 0, hp: 40, maxHp: 40, atk: 6, def: 1, xp: 0,
-      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0, crit: 10, leech: 0, ignite: 0,
+      name: 'Du', sprite: cls.sprite, x: 0, y: 0, hp: 40, maxHp: 40, atk: 6, def: 1, xp: 0,
+      isPlayer: true, ai: 'melee', range: 1, awake: true, burn: 0, stun: 0, crit: 10, leech: 0, ignite: 0,
     };
-    this.baseAtk = 4;
-    this.baseDef = 1;
-    this.baseMaxHp = 40;
+    this.baseAtk = cls.atk + up('atk');
+    this.baseDef = cls.def + up('def');
+    this.baseMaxHp = cls.hp + 6 * up('hp');
+    this.player.hp = this.player.maxHp = this.baseMaxHp;
     this.equipment = { weapon: starterWeapon(), armor: null, amulet: null };
     this.bag = [];
     this.recalcStats();
@@ -168,18 +176,19 @@ export class Game {
     this.xpNext = 15;
     this.kills = 0;
     this.turn = 0;
-    this.potions = 1;
+    this.potions = 1 + up('potion');
+    this.shards = 0;
     this.log = [];
     this.floaters = [];
     this.flashes = [];
-    this.abilities = this.makeAbilities();
+    this.abilities = this.makeAbilities(cls.id);
     this.travel = null;
     this.seenMonsters.clear();
     this.state = 'playing';
     this.meta.runs++;
     saveMeta(this.meta);
     this.newLevel();
-    this.msg('Du steigst hinab in die Glutsenke. Finde die Treppe nach unten (>).', '#f6d55c');
+    this.msg(`Als ${cls.name} steigst du hinab in die Glutsenke. Finde die Treppe nach unten.`, '#f6d55c');
     this.onChange();
   }
 
@@ -257,9 +266,10 @@ export class Game {
     const itemCount = ROT.RNG.getUniformInt(1, 2);
     for (let i = 0; i < itemCount; i++) {
       const spot = randomSpot();
-      if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth));
+      if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth, 0, rank(this.meta, 'luck')));
     }
     this.computeFov();
+    this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
   }
 
   private spawn(def: MonsterDef, x: number, y: number) {
@@ -269,7 +279,7 @@ export class Game {
       hp: Math.round(def.hp * scale), maxHp: Math.round(def.hp * scale),
       atk: Math.round(def.atk * (1 + 0.12 * (this.depth - 1))), def: def.def + Math.floor((this.depth - 1) / 3),
       xp: Math.round(def.xp * scale), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false, burn: 0,
-      crit: 8, leech: 0, ignite: 0,
+      stun: 0, crit: 8, leech: 0, ignite: 0,
     });
   }
 
@@ -284,10 +294,11 @@ export class Game {
   }
 
   // ---------- abilities ----------
-  private makeAbilities(): Ability[] {
-    return [
-      {
-        key: '1', name: 'Ansturm', cooldown: 6, remaining: 0,
+  private makeAbilities(classId: string): Ability[] {
+    type Def = Omit<Ability, 'key' | 'remaining'>;
+    const lib: Record<string, Def> = {
+      ansturm: {
+        name: 'Ansturm', cooldown: 6,
         desc: 'Stürmt bis zu 4 Felder auf den nächsten Gegner zu und schlägt mit 160 % Schaden zu.',
         use: () => {
           const target = this.nearestVisibleMonster(5);
@@ -305,13 +316,13 @@ export class Game {
           return true;
         },
       },
-      {
-        key: '2', name: 'Flammenwirbel', cooldown: 8, remaining: 0,
+      flammenwirbel: {
+        name: 'Flammenwirbel', cooldown: 8,
         desc: 'Trifft alle angrenzenden Gegner und setzt sie 3 Runden in Brand.',
         use: () => {
           const targets = this.monsters.filter((m) => this.dist(m, this.player) === 1);
           if (!targets.length) return this.fail('Keine Gegner neben dir.');
-          for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx || dy) this.flash(this.player.x + dx, this.player.y + dy, '#e67e22');
+          this.flashAround(1, '#e67e22');
           for (const t of targets) {
             this.attack(this.player, t, 1.0);
             if (t.hp > 0) t.burn = 3;
@@ -319,27 +330,127 @@ export class Game {
           return true;
         },
       },
-      {
-        key: '3', name: 'Glutbolzen', cooldown: 4, remaining: 0,
-        desc: 'Schleudert einen Glutbolzen auf den nächsten sichtbaren Gegner (Reichweite 7).',
+      glutbolzen: {
+        name: 'Glutbolzen', cooldown: 4,
+        desc: 'Schleudert einen Glutbolzen auf den nächsten sichtbaren Gegner (Reichweite 7, 110 % Schaden).',
+        use: () => this.bolt(1.1),
+      },
+      glutbolzenMagier: {
+        name: 'Glutbolzen', cooldown: 2,
+        desc: 'Schleudert einen starken Glutbolzen auf den nächsten sichtbaren Gegner (Reichweite 7, 150 % Schaden).',
+        use: () => this.bolt(1.5),
+      },
+      feuerring: {
+        name: 'Feuerring', cooldown: 7,
+        desc: 'Ein Flammenring trifft alle Gegner im Umkreis von 2 Feldern und setzt sie in Brand.',
         use: () => {
-          const target = this.nearestVisibleMonster(7);
-          if (!target) return this.fail('Kein sichtbares Ziel.');
-          this.flash(target.x, target.y, '#f6d55c');
-          this.attack(this.player, target, 1.1);
+          const targets = this.monsters.filter((m) => this.dist(m, this.player) <= 2 && this.isVisible(m.x, m.y));
+          if (!targets.length) return this.fail('Keine Gegner in der Nähe.');
+          this.flashAround(2, '#e67e22');
+          for (const t of targets) {
+            this.attack(this.player, t, 1.0);
+            if (t.hp > 0) t.burn = 3;
+          }
           return true;
         },
       },
-      {
-        key: '4', name: 'Zweiter Atem', cooldown: 15, remaining: 0,
+      blinzeln: {
+        name: 'Blinzeln', cooldown: 9,
+        desc: 'Teleportiert dich 4 bis 6 Felder weit an die sicherste sichtbare Stelle.',
+        use: () => {
+          let best: [number, number] | null = null;
+          let bestScore = -1;
+          const p = this.player;
+          for (let y = p.y - 6; y <= p.y + 6; y++)
+            for (let x = p.x - 6; x <= p.x + 6; x++) {
+              if (!this.isVisible(x, y) || this.map[this.idx(x, y)] === T.Wall || this.monsterAt(x, y)) continue;
+              const d = this.dist({ x, y }, p);
+              if (d < 4) continue;
+              const nearest = Math.min(99, ...this.monsters.map((m) => this.dist(m, { x, y })));
+              const score = nearest * 10 + ROT.RNG.getUniform();
+              if (score > bestScore) {
+                bestScore = score;
+                best = [x, y];
+              }
+            }
+          if (!best) return this.fail('Kein freier Platz in Sicht.');
+          this.flash(p.x, p.y, '#5dade2');
+          p.x = best[0];
+          p.y = best[1];
+          this.flash(p.x, p.y, '#5dade2');
+          this.pickup();
+          this.travel = null;
+          return true;
+        },
+      },
+      zweiterAtem: {
+        name: 'Zweiter Atem', cooldown: 15,
         desc: 'Heilt 35 % deiner maximalen Lebenspunkte.',
+        use: () => this.healAbility(0.35),
+      },
+      bollwerk: {
+        name: 'Bollwerk', cooldown: 12,
+        desc: 'Heilt 30 % deiner maximalen Lebenspunkte.',
+        use: () => this.healAbility(0.3),
+      },
+      schildstoss: {
+        name: 'Schildstoß', cooldown: 5,
+        desc: 'Rammt einen angrenzenden Gegner mit dem Schild (120 % Schaden) und betäubt ihn 2 Runden.',
         use: () => {
-          if (this.player.hp >= this.player.maxHp) return this.fail('Du bist unverletzt.');
-          this.heal(Math.round(this.player.maxHp * 0.35));
+          const target = this.monsters.find((m) => this.dist(m, this.player) === 1);
+          if (!target) return this.fail('Kein Gegner neben dir.');
+          this.flash(target.x, target.y, '#9aa4b0');
+          this.attack(this.player, target, 1.2);
+          if (target.hp > 0) this.stun(target, 2);
           return true;
         },
       },
-    ];
+      erdstampfer: {
+        name: 'Erdstampfer', cooldown: 9,
+        desc: 'Trifft alle angrenzenden Gegner (80 % Schaden) und betäubt sie 1 Runde.',
+        use: () => {
+          const targets = this.monsters.filter((m) => this.dist(m, this.player) === 1);
+          if (!targets.length) return this.fail('Keine Gegner neben dir.');
+          this.flashAround(1, '#8e5a3c');
+          for (const t of targets) {
+            this.attack(this.player, t, 0.8);
+            if (t.hp > 0) this.stun(t, 1);
+          }
+          return true;
+        },
+      },
+    };
+    const sets: Record<string, string[]> = {
+      glutklinge: ['ansturm', 'flammenwirbel', 'glutbolzen', 'zweiterAtem'],
+      funkenweber: ['glutbolzenMagier', 'feuerring', 'blinzeln', 'zweiterAtem'],
+      aschenwaechter: ['schildstoss', 'erdstampfer', 'ansturm', 'bollwerk'],
+    };
+    return (sets[classId] ?? sets.glutklinge).map((id, i) => ({ ...lib[id], key: String(i + 1), remaining: 0 }));
+  }
+
+  private bolt(mult: number) {
+    const target = this.nearestVisibleMonster(7);
+    if (!target) return this.fail('Kein sichtbares Ziel.');
+    this.flash(target.x, target.y, '#f6d55c');
+    this.attack(this.player, target, mult);
+    return true;
+  }
+
+  private healAbility(pct: number) {
+    if (this.player.hp >= this.player.maxHp) return this.fail('Du bist unverletzt.');
+    this.heal(Math.round(this.player.maxHp * pct));
+    return true;
+  }
+
+  private stun(m: Actor, turns: number) {
+    m.stun = Math.max(m.stun, turns);
+    this.floater(m.x, m.y, 'BETÄUBT', '#9aa4b0');
+  }
+
+  private flashAround(r: number, color: string) {
+    for (let dx = -r; dx <= r; dx++)
+      for (let dy = -r; dy <= r; dy++)
+        if ((dx || dy) && this.isWalkable(this.player.x + dx, this.player.y + dy)) this.flash(this.player.x + dx, this.player.y + dy, color);
   }
 
   private fail(text: string) {
@@ -521,7 +632,8 @@ export class Game {
       saveMeta(this.meta);
     }
     this.newLevel();
-    this.msg(`Du erreichst Tiefe ${this.depth}.`, '#f6d55c');
+    const bonus = this.gainShards(this.depth * 2);
+    this.msg(`Du erreichst Tiefe ${this.depth}. (+${bonus} ◆)`, '#f6d55c');
     this.onChange();
   }
 
@@ -639,9 +751,16 @@ export class Game {
     this.monsters = this.monsters.filter((m) => m !== d);
     this.bones.add(this.idx(d.x, d.y));
     this.kills++;
-    this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP)`, '#e6b35c');
+    const shards = this.gainShards(Math.max(1, Math.round(d.xp / 3)) + (d.sprite === 'boss' ? 15 : 0));
+    this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP, +${shards} ◆)`, '#e6b35c');
     this.gainXp(d.xp);
     this.dropLoot(d);
+  }
+
+  private gainShards(n: number) {
+    const total = Math.round(n * (1 + 0.2 * rank(this.meta, 'greed')));
+    this.shards += total;
+    return total;
   }
 
   private dropLoot(d: Actor) {
@@ -650,7 +769,7 @@ export class Game {
     if (ROT.RNG.getUniform() < chance) {
       const spot = this.dropSpot(d.x, d.y);
       if (spot) {
-        const item = randomItem(this.depth, boss ? 2 : 0);
+        const item = randomItem(this.depth, boss ? 2 : 0, rank(this.meta, 'luck'));
         this.itemsOnFloor.set(this.idx(spot[0], spot[1]), item);
         this.floater(spot[0], spot[1], RARITY[item.rarity].name, RARITY[item.rarity].color);
       }
@@ -681,6 +800,7 @@ export class Game {
     this.state = 'dead';
     this.deathCause = by;
     this.meta.totalKills += this.kills;
+    this.meta.shards += this.shards;
     if (this.level > this.meta.bestLevel) this.meta.bestLevel = this.level;
     saveMeta(this.meta);
     this.msg(`Du wurdest von ${by} getötet.`, '#ff6b5b');
@@ -720,6 +840,10 @@ export class Game {
         this.kill(m, 'Feuer');
         return;
       }
+    }
+    if (m.stun > 0) {
+      m.stun--;
+      return;
     }
     const seen = this.isVisible(m.x, m.y);
     const d = this.dist(m, this.player);
@@ -822,6 +946,11 @@ export class Game {
         ctx.fillStyle = 'rgba(230, 126, 34, 0.25)';
         ctx.fillRect(px, py, TILE, TILE);
       }
+      if (m.stun > 0) {
+        ctx.fillStyle = '#f6d55c';
+        ctx.fillRect(px + 4, py + 2, 4, 4);
+        ctx.fillRect(px + TILE - 8, py + 2, 4, 4);
+      }
       if (m.hp < m.maxHp) {
         ctx.fillStyle = '#1a1420';
         ctx.fillRect(px + 2, py - 4, TILE - 4, 4);
@@ -839,7 +968,7 @@ export class Game {
 
     if (this.state !== 'dead') {
       const [px, py] = toScreen(this.player.x, this.player.y);
-      ctx.drawImage(SPRITES.player, px, py, TILE, TILE);
+      ctx.drawImage(SPRITES[this.player.sprite], px, py, TILE, TILE);
     }
 
     // Short-lived tile flashes (ability hits, ranged attacks).

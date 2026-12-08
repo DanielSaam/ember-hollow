@@ -1,6 +1,7 @@
 import './style.css';
 import { Game } from './game';
-import { TILE } from './sprites';
+import { TILE, SPRITES } from './sprites';
+import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -55,7 +56,7 @@ function renderHud() {
   $('stats').innerHTML = `
     ${bar(p.hp, p.maxHp, '#c0392b', `LP ${Math.max(0, p.hp)} / ${p.maxHp}`)}
     ${bar(p.xp, game.xpNext, '#b7862f', `Stufe ${game.level} · EP ${p.xp} / ${game.xpNext}`)}
-    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span></div>
+    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span><span class="shards">◆ ${game.shards}</span></div>
     <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>`;
   renderGear();
 
@@ -171,13 +172,20 @@ function renderOverlay() {
       <p class="controls">${mobileQuery.matches
         ? 'Tippen: hinlaufen oder angreifen · Wischen: ein Schritt · Auf dich tippen: warten · Fähigkeit gedrückt halten: Info'
         : 'Bewegen: Pfeiltasten/WASD/Numpad oder Klick · Fähigkeiten: 1–4 · Trank: 5 · Warten: Leertaste'}</p>
-      <button id="start">Neuer Lauf</button>
+      <div class="overlay-buttons">
+        <button id="start">Neuer Lauf als ${selectedClassName()}</button>
+        <button id="open-camp">Lager · ◆ ${m.shards}</button>
+      </div>
       ${metaLine}`;
   } else if (game.state === 'dead') {
     overlay.innerHTML = `
       <h2>Gefallen</h2>
       <p>Getötet von <b>${game.deathCause}</b> auf Tiefe ${game.depth}, Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
-      <button id="start">Neuer Lauf [R]</button>
+      <p class="gain">Du behältst <b>${game.shards} ◆ Glutsplitter</b>. Gib sie im Lager für dauerhafte Verbesserungen aus.</p>
+      <div class="overlay-buttons">
+        <button id="open-camp">Ins Lager · ◆ ${m.shards}</button>
+        <button id="start">Neuer Lauf [R]</button>
+      </div>
       ${metaLine}`;
   } else {
     overlay.classList.add('hidden');
@@ -185,6 +193,85 @@ function renderOverlay() {
   }
   overlay.classList.remove('hidden');
   $('start').onclick = () => game.newRun();
+  $('open-camp').onclick = openCamp;
+}
+
+const selectedClassName = () => CLASSES.find((c) => c.id === game.meta.selectedClass)?.name ?? 'Glutklinge';
+
+// ---------- camp (meta progression) ----------
+const camp = $('camp');
+const spriteUrls: Record<string, string> = {};
+const spriteUrl = (key: string) => (spriteUrls[key] ??= SPRITES[key].toDataURL());
+
+function openCamp() {
+  renderCamp();
+  camp.classList.remove('hidden');
+  camp.scrollTop = 0;
+}
+function closeCamp() {
+  camp.classList.add('hidden');
+  renderOverlay();
+}
+
+function renderCamp() {
+  const m = game.meta;
+  const classes = CLASSES.map((c) => {
+    const owned = m.unlocked.includes(c.id);
+    const selected = m.selectedClass === c.id;
+    const label = selected ? 'Ausgewählt' : owned ? 'Auswählen' : `Freischalten · ◆ ${c.cost}`;
+    const disabled = selected || (!owned && m.shards < c.cost);
+    return `<div class="card ${selected ? 'selected' : ''} ${owned ? '' : 'locked'}">
+      <img src="${spriteUrl(c.sprite)}" alt="" />
+      <div class="card-body">
+        <h4>${c.name}</h4>
+        <p>${c.desc}</p>
+        <p class="small">LP ${c.hp} · Angriff ${c.atk + 2} · Rüstung ${c.def}<br />${c.abilities}</p>
+        <button data-class="${c.id}" ${disabled ? 'disabled' : ''}>${label}</button>
+      </div>
+    </div>`;
+  }).join('');
+  const upgrades = UPGRADES.map((u) => {
+    const r = rank(m, u.id);
+    const cost = nextCost(m, u);
+    const pips = u.costs.map((_, i) => `<i class="${i < r ? 'on' : ''}"></i>`).join('');
+    const label = cost === null ? 'Maximal' : `◆ ${cost}`;
+    const disabled = cost === null || m.shards < cost;
+    return `<div class="upgrade">
+      <div class="up-info"><h4>${u.name}</h4><p>${u.desc}</p><div class="pips">${pips}</div></div>
+      <button data-upgrade="${u.id}" ${disabled ? 'disabled' : ''}>${label}</button>
+    </div>`;
+  }).join('');
+  camp.innerHTML = `
+    <div class="camp-inner">
+      <div class="camp-head">
+        <h2>Lager</h2>
+        <span class="wallet">◆ ${m.shards} Glutsplitter</span>
+      </div>
+      <p class="camp-intro">Am Rand der Glutsenke ruhst du dich aus. Glutsplitter aus deinen Läufen machen dich hier dauerhaft stärker.</p>
+      <h3>Klassen</h3>
+      <div class="cards">${classes}</div>
+      <h3>Verbesserungen</h3>
+      <div class="upgrades">${upgrades}</div>
+      <div class="camp-foot">
+        <button id="camp-back">Zurück</button>
+        <button id="camp-start" class="primary">Lauf starten als ${selectedClassName()}</button>
+      </div>
+    </div>`;
+  camp.querySelectorAll<HTMLButtonElement>('[data-class]').forEach((b) => {
+    b.onclick = () => {
+      if (chooseClass(m, b.dataset.class!)) renderCamp();
+    };
+  });
+  camp.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) => {
+    b.onclick = () => {
+      if (buyUpgrade(m, b.dataset.upgrade!)) renderCamp();
+    };
+  });
+  $('camp-back').onclick = closeCamp;
+  $('camp-start').onclick = () => {
+    camp.classList.add('hidden');
+    game.newRun();
+  };
 }
 
 game.onChange = renderHud;
@@ -201,6 +288,10 @@ const MOVES: Record<string, [number, number]> = {
 window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (!camp.classList.contains('hidden')) {
+    if (key === 'Escape') closeCamp();
+    return;
+  }
   if (game.state !== 'playing') {
     if (key === 'Enter' || key === 'r' || key === ' ') {
       ev.preventDefault();

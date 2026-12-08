@@ -44,4 +44,4 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 - [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
 - [ ] Talentbäume und weitere Klassen
 - [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
-- [ ] Meta-Progression: freischaltbare Klassen und dauerhafte Boni
+- [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter

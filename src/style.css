@@ -142,3 +142,50 @@ canvas { touch-action: none; }
   #overlay p { font-size: 12px; margin: 6px 0; }
   #overlay button { min-height: 48px; }
 }
+
+/* ---------- meta progression ---------- */
+.shards { color: var(--glow); }
+.overlay-buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+#overlay .gain { color: var(--glow); }
+#camp {
+  position: fixed; inset: 0; z-index: 30; overflow-y: auto; background: var(--bg);
+  padding: calc(12px + env(safe-area-inset-top)) 12px 0;
+}
+#camp.hidden { display: none; }
+.camp-inner { max-width: 680px; margin: 0 auto; }
+.camp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+#camp h2 { color: var(--accent); margin: 0; letter-spacing: 3px; text-transform: uppercase; }
+.wallet { color: var(--glow); font-size: 18px; white-space: nowrap; }
+.camp-intro { font-size: 13px; color: #8a8296; }
+#camp h3 { color: var(--glow); font-weight: normal; text-transform: uppercase; letter-spacing: 1px; font-size: 14px; margin: 18px 0 8px; }
+.cards { display: grid; gap: 8px; }
+.card { display: flex; gap: 12px; background: var(--panel); border: 1px solid var(--border); padding: 10px; }
+.card.selected { border-color: var(--accent); }
+.card.locked img { filter: grayscale(1) brightness(0.6); }
+.card img { width: 64px; height: 64px; image-rendering: pixelated; flex: none; background: #0b0910; border: 1px solid var(--border); }
+.card-body { flex: 1; min-width: 0; }
+.card h4, .upgrade h4 { margin: 0 0 4px; color: #fff; font-size: 15px; }
+.card p, .upgrade p { margin: 0 0 6px; font-size: 12px; line-height: 1.4; }
+.card .small { color: #8a8296; font-size: 11px; }
+.card button, .upgrade button { min-height: 44px; min-width: 120px; }
+.upgrades { display: grid; gap: 8px; }
+.upgrade button:not(:disabled), .card button:not(:disabled) { border-color: var(--accent); color: #fff; }
+.upgrade { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--border); padding: 10px; }
+.up-info { flex: 1; min-width: 0; }
+.pips { display: flex; gap: 4px; }
+.pips i { width: 14px; height: 8px; background: #2a2333; border: 1px solid var(--border); }
+.pips i.on { background: var(--accent); border-color: var(--accent); }
+.camp-foot {
+  position: sticky; bottom: 0; display: flex; gap: 8px; margin-top: 16px;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 30%);
+}
+.camp-foot button { min-height: 52px; flex: 1; }
+.camp-foot .primary { flex: 2; border-color: var(--accent); color: #fff; background: #3a2416; }
+@media (max-width: 760px) {
+  .overlay-buttons { flex-direction: column; width: 100%; max-width: 320px; gap: 6px; }
+  #overlay .overlay-buttons button { margin: 0; width: 100%; font-size: 15px; }
+  .card button, .upgrade button { width: 100%; }
+  .upgrade { padding: 8px; }
+  .upgrade button { width: auto; min-width: 92px; flex: none; }
+  .card img { width: 48px; height: 48px; }
+}
