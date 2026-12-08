@@ -1,6 +1,6 @@
 # Ember Hollow
 
-Ein rundenbasiertes Roguelite für den Browser. Als Glutklinge steigst du in die Glutsenke unter der erloschenen Stadt Varn hinab, so tief du kannst. Der Tod ist endgültig.
+Ein rundenbasiertes Roguelite für den Browser, am Desktop und auf dem Handy spielbar. Als Glutklinge steigst du in die Glutsenke unter der erloschenen Stadt Varn hinab, so tief du kannst. Der Tod ist endgültig.
 
 **Spielen:** https://danielsaam.github.io/ember-hollow/
 
@@ -14,7 +14,10 @@ Ein rundenbasiertes Roguelite für den Browser. Als Glutklinge steigst du in die
 | Heiltrank | 5 |
 | Warten | Leertaste |
 | Treppe hinab | Enter |
-| Maus / Touch | Feld antippen: ein Schritt dorthin oder Angriff |
+| Maus / Touch | Feld antippen: automatisch hinlaufen (stoppt bei Gegnern, Schaden oder Loot) oder angreifen |
+| Wischen (Handy) | ein Schritt in die Richtung, auch diagonal |
+| Auf dich tippen | warten, auf der Treppe hinabsteigen |
+| Fähigkeit gedrückt halten | Beschreibung anzeigen |
 | Loot | Drüberlaufen hebt auf; im Rucksack antippen zum Anlegen, × zum Wegwerfen |
 
 ## Entwicklung

@@ -5,8 +5,6 @@ import { randomItem, starterWeapon, sumStats, RARITY, type Item, type Slot } fro
 
 export const MAP_W = 60;
 export const MAP_H = 40;
-export const VIEW_W = 25;
-export const VIEW_H = 15;
 const FOV_RADIUS = 8;
 
 const enum T {
@@ -114,6 +112,13 @@ export class Game {
   floaters: Floater[] = [];
   flashes: Flash[] = [];
   deathCause = '';
+  /** Visible map area in tiles; set by the UI depending on screen size. */
+  viewW = 25;
+  viewH = 15;
+  /** Active tap-to-travel order, stepped by the UI on a timer. */
+  travel: { x: number; y: number; target?: Actor } | null = null;
+  private seenMonsters = new Set<Actor>();
+  private spottedNew = false;
   onChange: () => void = () => {};
 
   private fov = new ROT.FOV.PreciseShadowcasting((x, y) => this.inBounds(x, y) && this.map[this.idx(x, y)] !== T.Wall);
@@ -168,6 +173,8 @@ export class Game {
     this.floaters = [];
     this.flashes = [];
     this.abilities = this.makeAbilities();
+    this.travel = null;
+    this.seenMonsters.clear();
     this.state = 'playing';
     this.meta.runs++;
     saveMeta(this.meta);
@@ -351,11 +358,12 @@ export class Game {
   }
 
   /** A* path from the player to (tx, ty) over walkable tiles, avoiding monsters except `target`. */
-  private pathTo(tx: number, ty: number, target?: Actor) {
+  private pathTo(tx: number, ty: number, target?: Actor, exploredOnly = false) {
     const astar = new ROT.Path.AStar(
       tx, ty,
       (x, y) => {
         if (!this.isWalkable(x, y)) return false;
+        if (exploredOnly && !this.explored[this.idx(x, y)]) return false;
         if (x === this.player.x && y === this.player.y) return true;
         const m = this.monsterAt(x, y);
         return !m || m === target;
@@ -378,6 +386,7 @@ export class Game {
   // ---------- player input ----------
   useAbility(i: number) {
     if (this.state !== 'playing') return;
+    this.travel = null;
     const a = this.abilities[i];
     if (!a) return;
     if (a.remaining > 0) {
@@ -393,6 +402,7 @@ export class Game {
 
   drinkPotion() {
     if (this.state !== 'playing') return;
+    this.travel = null;
     if (this.potions <= 0) {
       this.fail('Du hast keine Heiltränke.');
       this.onChange();
@@ -410,6 +420,11 @@ export class Game {
 
   move(dx: number, dy: number) {
     if (this.state !== 'playing') return;
+    this.travel = null;
+    this.doMove(dx, dy);
+  }
+
+  private doMove(dx: number, dy: number) {
     const nx = this.player.x + dx;
     const ny = this.player.y + dy;
     const m = this.monsterAt(nx, ny);
@@ -422,18 +437,31 @@ export class Game {
     this.player.x = nx;
     this.player.y = ny;
     this.pickup();
-    if (this.onStairs) this.msg('Hier führt eine Treppe nach unten. [Enter] zum Hinabsteigen.', '#f6d55c');
+    if (this.onStairs) {
+      this.travel = null;
+      this.msg('Hier führt eine Treppe nach unten. Tippe auf dich (oder Enter) zum Hinabsteigen.', '#f6d55c');
+    }
     this.endTurn();
   }
 
   wait() {
     if (this.state !== 'playing') return;
+    this.travel = null;
     this.endTurn();
   }
 
-  /** Click / tap on a map tile: attack if adjacent monster, otherwise walk one step towards it. */
+  /**
+   * Click / tap on a map tile. Tapping yourself waits (or descends on stairs), tapping an adjacent
+   * monster attacks, anything else starts walking there automatically until something happens.
+   */
   clickTile(x: number, y: number) {
     if (this.state !== 'playing') return;
+    if (this.travel) {
+      // A tap while walking just stops.
+      this.travel = null;
+      this.onChange();
+      return;
+    }
     if (x === this.player.x && y === this.player.y) {
       if (this.onStairs) this.descend();
       else this.wait();
@@ -441,16 +469,47 @@ export class Game {
     }
     if (!this.inBounds(x, y) || !this.explored[this.idx(x, y)]) return;
     const m = this.monsterAt(x, y);
-    if (m && this.dist(m, this.player) === 1) {
-      this.move(m.x - this.player.x, m.y - this.player.y);
+    const target = m && this.isVisible(m.x, m.y) ? m : undefined;
+    if (target && this.dist(target, this.player) === 1) {
+      this.doMove(target.x - this.player.x, target.y - this.player.y);
       return;
     }
-    const path = this.pathTo(x, y, m);
-    if (path.length >= 2) this.move(path[1][0] - this.player.x, path[1][1] - this.player.y);
+    if (!this.isWalkable(x, y)) return;
+    this.travel = { x, y, target };
+    this.stepTravel();
+  }
+
+  /** Take one step of the current travel order. Stops on arrival, danger, or loot. */
+  stepTravel() {
+    const t = this.travel;
+    if (!t) return;
+    const stop = () => {
+      this.travel = null;
+      this.onChange();
+    };
+    if (this.state !== 'playing') return stop();
+    if (t.target) {
+      if (!this.monsters.includes(t.target) || !this.isVisible(t.target.x, t.target.y)) return stop();
+      t.x = t.target.x;
+      t.y = t.target.y;
+      if (this.dist(t.target, this.player) === 1) {
+        this.travel = null;
+        this.doMove(t.x - this.player.x, t.y - this.player.y);
+        return;
+      }
+    }
+    if (this.player.x === t.x && this.player.y === t.y) return stop();
+    const path = this.pathTo(t.x, t.y, t.target, true);
+    if (path.length < 2) return stop();
+    const hpBefore = this.player.hp;
+    this.doMove(path[1][0] - this.player.x, path[1][1] - this.player.y);
+    if (!this.travel) return;
+    if (this.player.hp < hpBefore || this.spottedNew || (this.player.x === t.x && this.player.y === t.y)) stop();
   }
 
   descend() {
     if (this.state !== 'playing') return;
+    this.travel = null;
     if (!this.onStairs) {
       this.fail('Hier ist keine Treppe.');
       this.onChange();
@@ -471,10 +530,12 @@ export class Game {
     if (this.potionsOnFloor.has(i)) {
       this.potionsOnFloor.delete(i);
       this.potions++;
-      this.msg('Du findest einen Heiltrank. [5] zum Trinken.', '#d98c8c');
+      this.travel = null;
+      this.msg('Du findest einen Heiltrank.', '#d98c8c');
     }
     const item = this.itemsOnFloor.get(i);
     if (item) {
+      this.travel = null;
       if (!this.equipment[item.slot]) {
         this.itemsOnFloor.delete(i);
         this.equipment[item.slot] = item;
@@ -636,6 +697,16 @@ export class Game {
       this.monsterAct(m);
     }
     this.computeFov();
+    // Note newly spotted monsters so auto-walking can stop.
+    this.spottedNew = false;
+    const seen = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
+    for (const m of seen) {
+      if (!this.seenMonsters.has(m)) {
+        this.spottedNew = true;
+        if (this.travel && m !== this.travel.target) this.msg(`Du entdeckst: ${m.name}.`, '#e6b35c');
+      }
+    }
+    this.seenMonsters = seen;
     this.onChange();
   }
 
@@ -698,20 +769,20 @@ export class Game {
 
   // ---------- rendering ----------
   camera() {
-    const cx = Math.max(0, Math.min(MAP_W - VIEW_W, this.player.x - Math.floor(VIEW_W / 2)));
-    const cy = Math.max(0, Math.min(MAP_H - VIEW_H, this.player.y - Math.floor(VIEW_H / 2)));
+    const cx = Math.max(0, Math.min(MAP_W - this.viewW, this.player.x - Math.floor(this.viewW / 2)));
+    const cy = Math.max(0, Math.min(MAP_H - this.viewH, this.player.y - Math.floor(this.viewH / 2)));
     return { cx, cy };
   }
 
   draw(ctx: CanvasRenderingContext2D, dt: number) {
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#0b0910';
-    ctx.fillRect(0, 0, VIEW_W * TILE, VIEW_H * TILE);
+    ctx.fillRect(0, 0, this.viewW * TILE, this.viewH * TILE);
     if (!this.player) return;
     const { cx, cy } = this.camera();
 
-    for (let vy = 0; vy < VIEW_H; vy++) {
-      for (let vx = 0; vx < VIEW_W; vx++) {
+    for (let vy = 0; vy < this.viewH; vy++) {
+      for (let vx = 0; vx < this.viewW; vx++) {
         const x = cx + vx;
         const y = cy + vy;
         const i = this.idx(x, y);
@@ -757,6 +828,13 @@ export class Game {
         ctx.fillStyle = '#c0392b';
         ctx.fillRect(px + 2, py - 4, Math.max(0, ((TILE - 4) * m.hp) / m.maxHp), 4);
       }
+    }
+
+    if (this.travel) {
+      const [px, py] = toScreen(this.travel.x, this.travel.y);
+      ctx.strokeStyle = 'rgba(246, 213, 92, 0.7)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 3, py + 3, TILE - 6, TILE - 6);
     }
 
     if (this.state !== 'dead') {

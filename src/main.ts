@@ -1,16 +1,46 @@
 import './style.css';
-import { Game, VIEW_W, VIEW_H } from './game';
+import { Game } from './game';
 import { TILE } from './sprites';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-canvas.width = VIEW_W * TILE;
-canvas.height = VIEW_H * TILE;
 
 const $ = (id: string) => document.getElementById(id)!;
 const overlay = $('overlay');
 const game = new Game();
+
+// ---------- responsive viewport ----------
+const mobileQuery = window.matchMedia('(max-width: 760px)');
+const odd = (n: number) => (n % 2 === 0 ? n - 1 : n);
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+/** Pick how many tiles to show so that each tile is comfortably tappable on phones. */
+function resize() {
+  if (mobileQuery.matches) {
+    const width = document.documentElement.clientWidth - 10;
+    const cols = odd(clamp(Math.floor(width / 34), 9, 17));
+    const tilePx = width / cols;
+    // Space taken by everything around the map (header, log, HUD, gaps and padding).
+    const header = document.querySelector('header')!.offsetHeight;
+    const reserved = header + $('log').offsetHeight + ($('hud-bottom').offsetHeight || 200) + 24;
+    const rows = clamp(Math.floor((window.innerHeight - reserved) / tilePx), 7, 21);
+    game.viewW = cols;
+    game.viewH = rows;
+  } else {
+    game.viewW = 25;
+    game.viewH = 15;
+  }
+  canvas.width = game.viewW * TILE;
+  canvas.height = game.viewH * TILE;
+  if (!mobileQuery.matches) document.body.classList.remove('gear-open');
+}
+window.addEventListener('resize', resize);
+// The HUD height changes once a run starts; re-fit the map whenever it does.
+const hudObserver = new ResizeObserver(() => resize());
+hudObserver.observe($('hud-bottom'));
+hudObserver.observe($('log'));
+mobileQuery.addEventListener('change', resize);
 
 // ---------- HUD ----------
 function bar(value: number, max: number, color: string, label: string) {
@@ -38,7 +68,10 @@ function renderHud() {
     b.innerHTML = `<kbd>${a.key}</kbd><span class="name">${a.name}</span>
       <span class="cd">${a.remaining > 0 ? a.remaining : 'bereit'}</span>
       ${a.remaining > 0 ? `<span class="cdbar" style="width:${(a.remaining / (a.cooldown + 1)) * 100}%"></span>` : ''}`;
-    b.onclick = () => game.useAbility(i);
+    bindPress(b, () => game.useAbility(i), () => {
+      game.msg(`${a.name}: ${a.desc} Abklingzeit ${a.cooldown} Runden.`, '#f6d55c');
+      renderHud();
+    });
     ab.appendChild(b);
   });
 
@@ -61,9 +94,33 @@ function itemLabel(it: Item) {
     <span class="istats">${formatStats(it.stats).join(' · ') || 'keine Werte'}</span>`;
 }
 
+/** Tap runs `onTap`; holding for half a second runs `onHold` instead (used for ability info on phones). */
+function bindPress(el: HTMLElement, onTap: () => void, onHold: () => void) {
+  let timer = 0;
+  let held = false;
+  el.addEventListener('pointerdown', () => {
+    held = false;
+    timer = window.setTimeout(() => {
+      held = true;
+      onHold();
+    }, 500);
+  });
+  const cancel = () => clearTimeout(timer);
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointerleave', cancel);
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.addEventListener('click', () => {
+    if (!held) onTap();
+    held = false;
+  });
+}
+
 function renderGear() {
   const gear = $('gear');
-  gear.innerHTML = '<h3>Ausrüstung</h3>';
+  gear.innerHTML = '<div class="gear-head"><h3>Ausrüstung</h3><button id="gear-close" aria-label="Schließen">Zurück zum Spiel</button></div>';
+  $('gear-close').onclick = () => document.body.classList.remove('gear-open');
+  $('btn-bag').textContent = `Rucksack ${game.bag.length}/${game.bagSize}`;
   for (const slot of SLOT_ORDER) {
     const it = game.equipment[slot];
     const row = document.createElement('div');
@@ -90,7 +147,7 @@ function renderGear() {
     equip.className = 'bagitem';
     equip.innerHTML = `${itemLabel(it)}<span class="idiff">${formatStats(diff)
       .map((t) => `<b class="${t.startsWith('+') ? 'up' : 'down'}">${t}</b>`)
-      .join(' ')}</span>`;
+      .join(' ')}</span><span class="tap">Antippen zum Anlegen</span>`;
     equip.title = `${SLOT_LABEL[it.slot]} · ${RARITY[it.rarity].name}\nAnlegen, im Vergleich zur aktuellen Ausrüstung:\n${diffText}`;
     equip.onclick = () => game.equip(i);
     const drop = document.createElement('button');
@@ -111,6 +168,9 @@ function renderOverlay() {
       <h2>Ember Hollow</h2>
       <p>Unter der erloschenen Stadt Varn glimmt die Glutsenke. Als Glutklinge steigst du hinab, so tief du kannst.
       Der Tod ist endgültig, doch jeder Lauf bringt dich weiter.</p>
+      <p class="controls">${mobileQuery.matches
+        ? 'Tippen: hinlaufen oder angreifen · Wischen: ein Schritt · Auf dich tippen: warten · Fähigkeit gedrückt halten: Info'
+        : 'Bewegen: Pfeiltasten/WASD/Numpad oder Klick · Fähigkeiten: 1–4 · Trank: 5 · Warten: Leertaste'}</p>
       <button id="start">Neuer Lauf</button>
       ${metaLine}`;
   } else if (game.state === 'dead') {
@@ -168,27 +228,56 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-canvas.addEventListener('click', (ev) => {
+// Tap = walk to / attack the tile, swipe = one step in that direction (8 directions).
+let pointerStart: { x: number; y: number; id: number } | null = null;
+canvas.addEventListener('pointerdown', (ev) => {
+  pointerStart = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+});
+canvas.addEventListener('pointercancel', () => (pointerStart = null));
+canvas.addEventListener('pointerup', (ev) => {
+  if (!pointerStart || pointerStart.id !== ev.pointerId) return;
+  const dx = ev.clientX - pointerStart.x;
+  const dy = ev.clientY - pointerStart.y;
+  pointerStart = null;
+  if (Math.hypot(dx, dy) > 30) {
+    const sector = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+    const dirs: [number, number][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+    const [mx, my] = dirs[(sector + 8) % 8];
+    game.move(mx, my);
+    return;
+  }
   const rect = canvas.getBoundingClientRect();
   const sx = ((ev.clientX - rect.left) / rect.width) * canvas.width;
   const sy = ((ev.clientY - rect.top) / rect.height) * canvas.height;
   const { cx, cy } = game.camera();
   game.clickTile(cx + Math.floor(sx / TILE), cy + Math.floor(sy / TILE));
 });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 $('btn-potion').onclick = () => game.drinkPotion();
 $('btn-wait').onclick = () => game.wait();
 $('btn-stairs').onclick = () => game.descend();
+$('btn-bag').onclick = () => document.body.classList.add('gear-open');
 
 // ---------- render loop ----------
 let last = performance.now();
+let travelClock = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  // Auto-walk advances one tile every ~90 ms so the movement stays readable.
+  if (game.travel) {
+    travelClock += dt;
+    if (travelClock >= 0.09) {
+      travelClock = 0;
+      game.stepTravel();
+    }
+  } else travelClock = 0;
   game.draw(ctx, dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+resize();
 renderOverlay();
 
 // Handy for debugging in the browser console during development.
