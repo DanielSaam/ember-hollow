@@ -280,5 +280,10 @@ requestAnimationFrame(frame);
 resize();
 renderOverlay();
 
+// Offline support and installability (only in the production build).
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+
 // Handy for debugging in the browser console during development.
 if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;

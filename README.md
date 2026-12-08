@@ -4,6 +4,13 @@ Ein rundenbasiertes Roguelite für den Browser, am Desktop und auf dem Handy spi
 
 **Spielen:** https://danielsaam.github.io/ember-hollow/
 
+## Auf dem Handy installieren
+
+- **Android (Chrome):** Seite öffnen, Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.
+- **iPhone (Safari):** Seite öffnen, Teilen-Symbol → „Zum Home-Bildschirm“.
+
+Danach startet das Spiel im Vollbild und funktioniert auch offline.
+
 ## Steuerung
 
 | Aktion | Tasten |

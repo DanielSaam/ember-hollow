@@ -88,7 +88,7 @@ canvas { touch-action: none; }
 
 @media (max-width: 760px) {
   #app {
-    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    padding: calc(4px + env(safe-area-inset-top)) 4px calc(4px + env(safe-area-inset-bottom));
     display: flex; flex-direction: column; gap: 4px; min-height: 100dvh;
   }
   header { margin: 0; padding: 0 4px; }
