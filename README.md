@@ -1,0 +1,36 @@
+# Ember Hollow
+
+Ein rundenbasiertes Roguelite für den Browser. Als Glutklinge steigst du in die Glutsenke unter der erloschenen Stadt Varn hinab, so tief du kannst. Der Tod ist endgültig.
+
+**Spielen:** https://danielsaam.github.io/ember-hollow/
+
+## Steuerung
+
+| Aktion | Tasten |
+| --- | --- |
+| Bewegen / Angreifen | Pfeiltasten, WASD, Numpad |
+| Diagonal | Q, E, Z (oder Y), C, Numpad 7/9/1/3 |
+| Fähigkeiten | 1 Ansturm · 2 Flammenwirbel · 3 Glutbolzen · 4 Zweiter Atem |
+| Heiltrank | 5 |
+| Warten | Leertaste |
+| Treppe hinab | Enter |
+| Maus / Touch | Feld antippen: ein Schritt dorthin oder Angriff |
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev      # lokaler Server mit Hot Reload
+npm run build    # statischer Build nach dist/
+```
+
+Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es auf GitHub Pages.
+
+**Technik:** TypeScript, Vite, [rot.js](https://ondras.github.io/rot.js/) (Dungeon-Generierung, Sichtfeld, Pfadfindung), Canvas mit selbst gezeichneter 8×8-Pixelgrafik (`src/sprites.ts`). Fortschritt zwischen Läufen liegt im localStorage.
+
+## Roadmap
+
+- [x] Prototyp: prozedurale Dungeons, eine Klasse mit 4 Fähigkeiten und Cooldowns, rundenbasierter Kampf, Tod und Neustart
+- [ ] Talentbäume und weitere Klassen
+- [ ] Ausrüstung und Loot mit zufälligen Affixen, Inventar
+- [ ] Meta-Progression: freischaltbare Klassen und dauerhafte Boni

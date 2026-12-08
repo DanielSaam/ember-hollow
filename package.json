@@ -1,0 +1,19 @@
+{
+  "name": "ember-hollow",
+  "version": "0.1.0",
+  "description": "Ein rundenbasiertes Browser-Roguelite",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "rot-js": "^2.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "private": true,
+  "type": "module"
+}

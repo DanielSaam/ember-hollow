@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ember Hollow</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='%231a1420'/><rect x='3' y='1' width='2' height='5' fill='%23e67e22'/><rect x='3' y='2' width='2' height='2' fill='%23f6d55c'/></svg>" />
+  </head>
+  <body>
+    <main id="app">
+      <header>
+        <h1>Ember Hollow</h1>
+        <span id="depth"></span>
+      </header>
+      <div id="layout">
+        <div id="stage">
+          <canvas id="view"></canvas>
+          <div id="overlay" class="hidden"></div>
+        </div>
+        <aside id="side">
+          <section id="stats"></section>
+          <section id="abilities"></section>
+          <section id="actions">
+            <button id="btn-potion" title="Heiltrank trinken [5]"></button>
+            <button id="btn-wait" title="Eine Runde warten [Leertaste]">Warten</button>
+            <button id="btn-stairs" title="Treppe hinabsteigen [Enter]">Hinabsteigen</button>
+          </section>
+          <details id="help">
+            <summary>Steuerung</summary>
+            <p>Bewegen/Angreifen: Pfeiltasten, WASD oder Numpad. Diagonal: Q, E, Z, C oder Numpad.</p>
+            <p>Fähigkeiten: 1–4 · Heiltrank: 5 · Warten: Leertaste · Treppe: Enter</p>
+            <p>Maus/Touch: Auf ein Feld tippen, um einen Schritt dorthin zu gehen oder anzugreifen.</p>
+          </details>
+        </aside>
+      </div>
+      <ol id="log"></ol>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
