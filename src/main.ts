@@ -165,7 +165,18 @@ function renderGear() {
 function renderOverlay() {
   const m = game.meta;
   const metaLine = `<p class="meta">Läufe ${m.runs} · Größte Tiefe ${m.bestDepth} · Höchste Stufe ${m.bestLevel} · Gegner besiegt ${m.totalKills}</p>`;
-  if (game.state === 'title') {
+  const saved = game.savedRunInfo();
+  if (game.state === 'title' && saved) {
+    overlay.innerHTML = `
+      <h2>Ember Hollow</h2>
+      <p>Dein Lauf wartet auf dich: <b>${saved}</b>.</p>
+      <div class="overlay-buttons">
+        <button id="resume">Lauf fortsetzen</button>
+        <button id="open-camp">Lager · ◆ ${m.shards}</button>
+        <button id="start" class="danger">Aufgeben und neu starten</button>
+      </div>
+      ${metaLine}`;
+  } else if (game.state === 'title') {
     overlay.innerHTML = `
       <h2>Ember Hollow</h2>
       <p>Unter der erloschenen Stadt Varn glimmt die Glutsenke. Als Glutklinge steigst du hinab, so tief du kannst.
@@ -180,8 +191,8 @@ function renderOverlay() {
       ${metaLine}`;
   } else if (game.state === 'dead') {
     overlay.innerHTML = `
-      <h2>Gefallen</h2>
-      <p>Getötet von <b>${game.deathCause}</b> auf Tiefe ${game.depth}, Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
+      <h2>${game.abandoned ? 'Aufgegeben' : 'Gefallen'}</h2>
+      <p>${game.abandoned ? 'Lauf aufgegeben' : `Getötet von <b>${game.deathCause}</b>`} auf Tiefe ${game.depth}, Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
       <p class="gain">Du behältst <b>${game.shards} ◆ Glutsplitter</b>. Gib sie im Lager für dauerhafte Verbesserungen aus.</p>
       <div class="overlay-buttons">
         <button id="open-camp">Ins Lager · ◆ ${m.shards}</button>
@@ -195,6 +206,7 @@ function renderOverlay() {
   overlay.classList.remove('hidden');
   $('start').onclick = () => game.newRun();
   $('open-camp').onclick = openCamp;
+  document.getElementById('resume')?.addEventListener('click', () => game.loadRun());
 }
 
 const selectedClassName = () => CLASSES.find((c) => c.id === game.meta.selectedClass)?.name ?? 'Glutklinge';
@@ -248,14 +260,15 @@ function renderCamp() {
         <h2>Lager</h2>
         <span class="wallet">◆ ${m.shards} Glutsplitter</span>
       </div>
-      <p class="camp-intro">Am Rand der Glutsenke ruhst du dich aus. Glutsplitter aus deinen Läufen machen dich hier dauerhaft stärker.</p>
+      <p class="camp-intro">Am Rand der Glutsenke ruhst du dich aus. Glutsplitter aus deinen Läufen machen dich hier dauerhaft stärker.
+      ${game.hasSavedRun() ? '<br /><b>Hinweis:</b> Dein laufender Lauf ist gespeichert. Neue Verbesserungen und Klassen gelten ab dem nächsten Lauf; Splitter aus dem aktuellen Lauf bekommst du an seinem Ende.' : ''}</p>
       <h3>Klassen</h3>
       <div class="cards">${classes}</div>
       <h3>Verbesserungen</h3>
       <div class="upgrades">${upgrades}</div>
       <div class="camp-foot">
         <button id="camp-back">Zurück</button>
-        <button id="camp-start" class="primary">Lauf starten als ${selectedClassName()}</button>
+        <button id="camp-start" class="primary">${game.hasSavedRun() ? 'Lauf fortsetzen' : `Lauf starten als ${selectedClassName()}`}</button>
       </div>
     </div>`;
   camp.querySelectorAll<HTMLButtonElement>('[data-class]').forEach((b) => {
@@ -277,7 +290,7 @@ function renderCamp() {
   $('camp-back').onclick = closeCamp;
   $('camp-start').onclick = () => {
     camp.classList.add('hidden');
-    game.newRun();
+    if (!(game.hasSavedRun() && game.loadRun())) game.newRun();
   };
 }
 
@@ -299,6 +312,12 @@ window.addEventListener('keydown', (ev) => {
     if (key === 'Escape') closeCamp();
     return;
   }
+  if (key === 'Escape') {
+    if (menu.classList.contains('hidden')) openMenu();
+    else closeMenu();
+    return;
+  }
+  if (!menu.classList.contains('hidden')) return;
   if (game.state !== 'playing') {
     if (key === 'Enter' || key === 'r' || key === ' ') {
       ev.preventDefault();
@@ -364,21 +383,61 @@ const unlockAudio = () => audio.unlock();
 window.addEventListener('pointerdown', unlockAudio, { capture: true });
 window.addEventListener('keydown', unlockAudio, { capture: true });
 
-function renderAudioToggles() {
-  const music = $('btn-music');
-  const sfx = $('btn-sfx');
-  music.setAttribute('aria-pressed', String(audio.musicOn));
-  sfx.setAttribute('aria-pressed', String(audio.sfxOn));
+// ---------- menu (pause) ----------
+const menu = $('menu');
+let confirmAbandon = false;
+
+function openMenu() {
+  confirmAbandon = false;
+  game.travel = null;
+  renderMenu();
+  menu.classList.remove('hidden');
 }
-$('btn-music').onclick = () => {
-  audio.setMusic(!audio.musicOn);
-  renderAudioToggles();
-};
-$('btn-sfx').onclick = () => {
-  audio.setSfx(!audio.sfxOn);
-  renderAudioToggles();
-};
-renderAudioToggles();
+function closeMenu() {
+  menu.classList.add('hidden');
+}
+
+function renderMenu() {
+  const playing = game.state === 'playing';
+  $('menu-box').innerHTML = `
+    <h2>Menü</h2>
+    ${playing ? `<button id="m-resume" class="primary">Weiter</button>
+      <button id="m-camp">Ins Lager <small>Lauf wird gespeichert</small></button>
+      <button id="m-abandon" class="danger">${confirmAbandon ? 'Wirklich aufgeben? Nochmal tippen' : 'Lauf aufgeben'} <small>Splitter bleiben erhalten</small></button>` : ''}
+    <div class="menu-toggles">
+      <button id="m-music" aria-pressed="${audio.musicOn}">♫ Musik ${audio.musicOn ? 'an' : 'aus'}</button>
+      <button id="m-sfx" aria-pressed="${audio.sfxOn}">♪ Ton ${audio.sfxOn ? 'an' : 'aus'}</button>
+    </div>
+    ${playing ? '<p class="menu-note">Dein Lauf wird nach jedem Zug automatisch gespeichert. Du kannst die App jederzeit schließen.</p>' : '<button id="m-close">Schließen</button>'}`;
+  document.getElementById('m-resume')?.addEventListener('click', closeMenu);
+  document.getElementById('m-close')?.addEventListener('click', closeMenu);
+  document.getElementById('m-camp')?.addEventListener('click', () => {
+    closeMenu();
+    game.suspendRun();
+    openCamp();
+  });
+  document.getElementById('m-abandon')?.addEventListener('click', () => {
+    if (!confirmAbandon) {
+      confirmAbandon = true;
+      renderMenu();
+      return;
+    }
+    closeMenu();
+    game.abandonRun();
+  });
+  $('m-music').onclick = () => {
+    audio.setMusic(!audio.musicOn);
+    renderMenu();
+  };
+  $('m-sfx').onclick = () => {
+    audio.setSfx(!audio.sfxOn);
+    renderMenu();
+  };
+}
+$('btn-menu').onclick = openMenu;
+menu.addEventListener('click', (e) => {
+  if (e.target === menu) closeMenu();
+});
 
 // ---------- render loop ----------
 let last = performance.now();
@@ -399,7 +458,9 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 resize();
+// Resume a saved run straight away if there is one? Show the title with a "continue" button instead.
 renderOverlay();
+window.addEventListener('pagehide', () => game.saveRun());
 
 // Offline support and installability (only in the production build).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

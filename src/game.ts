@@ -85,6 +85,8 @@ const BOSS: MonsterDef = {
 
 export type GameState = 'title' | 'playing' | 'dead';
 
+const RUN_KEY = 'ember-hollow-run-v1';
+
 export class Game {
   map: Uint8Array = new Uint8Array(MAP_W * MAP_H);
   explored = new Uint8Array(MAP_W * MAP_H);
@@ -117,6 +119,7 @@ export class Game {
   floaters: Floater[] = [];
   flashes: Flash[] = [];
   deathCause = '';
+  abandoned = false;
   /** Visible map area in tiles; set by the UI depending on screen size. */
   viewW = 25;
   viewH = 15;
@@ -158,7 +161,10 @@ export class Game {
 
   // ---------- run lifecycle ----------
   newRun() {
+    // Starting fresh while a saved run exists gives that run up (its shards are kept).
+    if (this.state !== 'playing' && this.hasSavedRun() && this.loadRun()) this.abandonRun();
     ROT.RNG.setSeed(Date.now());
+    this.abandoned = false;
     const cls = CLASSES.find((c) => c.id === this.meta.selectedClass) ?? CLASSES[0];
     this.classDef = cls;
     const up = (id: string) => rank(this.meta, id);
@@ -645,6 +651,7 @@ export class Game {
     }
     this.newLevel();
     const bonus = this.gainShards(this.depth * 2);
+    this.saveRun();
     this.msg(`Du erreichst Tiefe ${this.depth}. (+${bonus} ◆)`, '#f6d55c');
     this.onChange();
   }
@@ -813,15 +820,121 @@ export class Game {
     }
   }
 
+  // ---------- saving ----------
+  hasSavedRun() {
+    try {
+      return !!localStorage.getItem(RUN_KEY);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Short description of the saved run for menus, e.g. "Funkenweber, Tiefe 3". */
+  savedRunInfo() {
+    try {
+      const d = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
+      if (!d) return null;
+      const cls = CLASSES.find((c) => c.id === d.classId) ?? CLASSES[0];
+      return `${cls.name}, Tiefe ${d.depth}, Stufe ${d.level}`;
+    } catch {
+      return null;
+    }
+  }
+
+  saveRun() {
+    if (this.state !== 'playing') return;
+    const data = {
+      classId: this.classDef.id,
+      map: Array.from(this.map), explored: Array.from(this.explored), floorVariant: Array.from(this.floorVariant),
+      bones: [...this.bones], potionsOnFloor: [...this.potionsOnFloor], itemsOnFloor: [...this.itemsOnFloor],
+      monsters: this.monsters, player: this.player, equipment: this.equipment, bag: this.bag,
+      cooldowns: this.abilities.map((a) => a.remaining),
+      potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
+      turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
+      log: this.log.slice(-20),
+    };
+    try {
+      localStorage.setItem(RUN_KEY, JSON.stringify(data));
+    } catch {
+      // storage full or disabled: the run just can't be resumed
+    }
+  }
+
+  /** Restore the saved run. Returns false if there is none or it is unreadable. */
+  loadRun() {
+    try {
+      const d = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
+      if (!d) return false;
+      this.classDef = CLASSES.find((c) => c.id === d.classId) ?? CLASSES[0];
+      this.map = Uint8Array.from(d.map);
+      this.explored = Uint8Array.from(d.explored);
+      this.floorVariant = Uint8Array.from(d.floorVariant);
+      this.bones = new Set(d.bones);
+      this.potionsOnFloor = new Set(d.potionsOnFloor);
+      this.itemsOnFloor = new Map(d.itemsOnFloor);
+      this.monsters = d.monsters;
+      this.player = d.player;
+      this.equipment = d.equipment;
+      this.bag = d.bag;
+      this.abilities = this.makeAbilities(this.classDef.id);
+      this.abilities.forEach((a, i) => (a.remaining = d.cooldowns[i] ?? 0));
+      Object.assign(this, {
+        potions: d.potions, depth: d.depth, level: d.level, xpNext: d.xpNext, kills: d.kills, turn: d.turn,
+        shards: d.shards, baseAtk: d.baseAtk, baseDef: d.baseDef, baseMaxHp: d.baseMaxHp, log: d.log ?? [],
+      });
+      this.floaters = [];
+      this.flashes = [];
+      this.travel = null;
+      this.abandoned = false;
+      this.state = 'playing';
+      this.computeFov();
+      this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
+      this.msg('Lauf fortgesetzt.', '#f6d55c');
+      this.onChange();
+      return true;
+    } catch {
+      this.clearSavedRun();
+      return false;
+    }
+  }
+
+  clearSavedRun() {
+    try {
+      localStorage.removeItem(RUN_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Save and leave the run (e.g. to visit the camp). */
+  suspendRun() {
+    if (this.state !== 'playing') return;
+    this.saveRun();
+    this.travel = null;
+    this.state = 'title';
+    this.onChange();
+  }
+
+  /** Give up the current run: counts as a death, shards are kept. */
+  abandonRun() {
+    if (this.state !== 'playing') return;
+    this.travel = null;
+    this.abandoned = true;
+    this.die('Aufgabe');
+    this.onChange();
+  }
+
   private die(by: string) {
     this.state = 'dead';
     this.sfx('gameover');
     this.deathCause = by;
     this.meta.totalKills += this.kills;
     this.meta.shards += this.shards;
+    this.clearSavedRun();
     if (this.level > this.meta.bestLevel) this.meta.bestLevel = this.level;
     saveMeta(this.meta);
-    this.msg(`Du wurdest von ${by} getötet.`, '#ff6b5b');
+    if (this.abandoned) this.msg('Du hast den Lauf aufgegeben.', '#ff6b5b');
+    else this.msg(`Du wurdest von ${by} getötet.`, '#ff6b5b');
   }
 
   // ---------- turn processing ----------
@@ -845,6 +958,7 @@ export class Game {
       }
     }
     this.seenMonsters = seen;
+    if (this.state === 'playing') this.saveRun();
     this.onChange();
   }
 

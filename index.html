@@ -18,9 +18,8 @@
       <header>
         <h1>Ember Hollow</h1>
         <div class="head-right">
-          <button id="btn-music" class="toggle" aria-pressed="true" title="Musik an/aus">♫ Musik</button>
-          <button id="btn-sfx" class="toggle" aria-pressed="true" title="Soundeffekte an/aus">♪ Ton</button>
           <span id="depth"></span>
+          <button id="btn-menu" title="Menü [Esc]">☰ Menü</button>
         </div>
       </header>
       <div id="layout">
@@ -52,6 +51,7 @@
       <ol id="log"></ol>
     </main>
     <div id="camp" class="hidden" role="dialog" aria-label="Lager"></div>
+    <div id="menu" class="hidden" role="dialog" aria-label="Menü"><div class="menu-box" id="menu-box"></div></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -76,12 +76,12 @@ class AudioEngine {
 
     // A dark dungeon echo for the music.
     this.echo = ctx.createDelay(1);
-    this.echo.delayTime.value = 0.39;
+    this.echo.delayTime.value = 0.55;
     const fb = ctx.createGain();
-    fb.gain.value = 0.38;
+    fb.gain.value = 0.45;
     const tone = ctx.createBiquadFilter();
     tone.type = 'lowpass';
-    tone.frequency.value = 1400;
+    tone.frequency.value = 900;
     this.echo.connect(tone).connect(fb).connect(this.echo);
     const wet = ctx.createGain();
     wet.gain.value = 0.45;
@@ -166,31 +166,35 @@ class AudioEngine {
         this.tone(220, t, 0.08, { gain: 0.12, slideTo: 90 });
         break;
       case 'crit':
-        this.noise(t, 0.14, 'bandpass', 2600, 0.4, 600);
-        this.tone(440, t, 0.06, { gain: 0.14, slideTo: 880 });
-        this.tone(160, t + 0.04, 0.12, { gain: 0.14, slideTo: 60 });
+        this.noise(t, 0.16, 'bandpass', 2200, 0.4, 400);
+        this.tone(200, t, 0.18, { type: 'sawtooth', gain: 0.14, slideTo: 50 });
         break;
       case 'hurt':
         this.tone(180, t, 0.16, { type: 'sawtooth', gain: 0.16, slideTo: 60 });
         this.noise(t, 0.1, 'lowpass', 900, 0.25);
         break;
       case 'kill':
-        this.tone(330, t, 0.25, { gain: 0.12, slideTo: 55 });
-        this.noise(t + 0.03, 0.3, 'lowpass', 1500, 0.18, 200);
+        this.tone(160, t, 0.35, { type: 'sawtooth', gain: 0.1, slideTo: 40 });
+        this.noise(t + 0.02, 0.4, 'lowpass', 900, 0.2, 120);
         break;
       case 'pickup':
-        [72, 76, 79].forEach((n, i) => this.tone(midi(n), t + i * 0.05, 0.08, { gain: 0.1 }));
+        // A dull thud with a faint, uneasy tritone ring.
+        this.tone(110, t, 0.18, { type: 'sine', gain: 0.3, slideTo: 70 });
+        this.noise(t, 0.07, 'bandpass', 500, 0.18);
+        this.tone(midi(62), t + 0.02, 0.7, { type: 'sine', gain: 0.05 });
+        this.tone(midi(68), t + 0.02, 0.7, { type: 'sine', gain: 0.04 });
         break;
       case 'potion':
-        this.tone(300, t, 0.18, { type: 'triangle', gain: 0.18, slideTo: 700 });
-        this.tone(420, t + 0.1, 0.18, { type: 'triangle', gain: 0.14, slideTo: 900 });
+        this.tone(240, t, 0.12, { type: 'sine', gain: 0.22, slideTo: 120 });
+        this.tone(220, t + 0.16, 0.12, { type: 'sine', gain: 0.2, slideTo: 110 });
         break;
       case 'heal':
-        [62, 66, 69, 74].forEach((n, i) => this.tone(midi(n), t + i * 0.07, 0.2, { type: 'triangle', gain: 0.14 }));
+        [50, 53, 57].forEach((n) => this.tone(midi(n), t, 0.9, { type: 'triangle', gain: 0.09, attack: 0.2 }));
+        this.noise(t, 0.6, 'bandpass', 700, 0.06, 300);
         break;
       case 'levelup':
-        [62, 65, 69, 74, 77].forEach((n, i) => this.tone(midi(n), t + i * 0.08, 0.22, { gain: 0.1 }));
-        this.tone(midi(86), t + 0.42, 0.5, { type: 'triangle', gain: 0.12 });
+        [38, 50, 57, 62, 65].forEach((n) => this.tone(midi(n), t, 1.4, { type: 'triangle', gain: 0.08, attack: 0.25 }));
+        this.tone(midi(74), t + 0.3, 1.6, { type: 'sine', gain: 0.07 });
         break;
       case 'descend':
         this.tone(220, t, 0.7, { type: 'triangle', gain: 0.2, slideTo: 55 });
@@ -224,8 +228,9 @@ class AudioEngine {
         this.noise(t, 0.2, 'bandpass', 300, 0.3, 1500);
         break;
       case 'buy':
-        this.tone(midi(83), t, 0.07, { gain: 0.1 });
-        this.tone(midi(88), t + 0.07, 0.18, { gain: 0.1 });
+        this.tone(660, t, 0.35, { type: 'sine', gain: 0.07 });
+        this.tone(935, t, 0.25, { type: 'sine', gain: 0.05 });
+        this.tone(90, t, 0.15, { type: 'sine', gain: 0.2, slideTo: 60 });
         break;
       case 'click':
         this.tone(900, t, 0.03, { gain: 0.05 });
@@ -234,31 +239,87 @@ class AudioEngine {
   }
 
   // ---------- music ----------
-  // Slow D minor progression (i – VI – iv – V) with a bass pulse, a quiet echoing arpeggio,
-  // a sparse lead on every second loop and soft filtered-noise percussion.
-  private static TEMPO = 76;
+  // Slow, dark ambience in D minor: a filtered drone, cave wind, swelling pads over
+  // i – bII – iv – V, sparse music-box bells into a long echo, and a heartbeat thump.
+  private static TEMPO = 54;
   private static BARS = [
-    { bass: 50, arp: [62, 65, 69] }, // Dm
-    { bass: 46, arp: [58, 62, 65] }, // Bb
-    { bass: 43, arp: [55, 58, 62] }, // Gm
-    { bass: 45, arp: [57, 61, 64] }, // A
+    { root: 38, pad: [50, 53, 57] }, // Dm
+    { root: 39, pad: [51, 55, 58] }, // Eb
+    { root: 43, pad: [50, 55, 58] }, // Gm
+    { root: 45, pad: [49, 52, 57] }, // A (C# for tension)
   ];
-  private static ARP = [0, 1, 2, 1, 2, 1, 0, 2];
-  // [step in loop (8ths), midi, length in 8ths]
-  private static LEAD = [
-    [0, 69, 4], [4, 65, 4], [8, 70, 3], [11, 69, 1], [12, 67, 4],
-    [16, 67, 3], [19, 65, 1], [20, 62, 4], [24, 64, 6], [30, 61, 2],
+  // [bar, step, midi] sparse bell notes; the second half of the 8-bar cycle answers the first.
+  private static BELLS = [
+    [0, 3, 74], [0, 6, 69], [1, 2, 70], [1, 7, 67], [2, 4, 67], [3, 1, 69], [3, 5, 73],
+    [4, 2, 77], [4, 5, 74], [5, 3, 75], [6, 1, 70], [6, 6, 74], [7, 3, 73], [7, 6, 69],
   ];
+  private droneNodes: AudioScheduledSourceNode[] = [];
 
   private startMusic() {
     if (!this.ctx || this.schedTimer) return;
-    this.nextNoteTime = this.ctx.currentTime + 0.1;
+    this.startDrone();
+    this.nextNoteTime = this.ctx.currentTime + 0.2;
     this.schedTimer = window.setInterval(() => this.schedule(), 25);
   }
 
   private stopMusic() {
     clearInterval(this.schedTimer);
     this.schedTimer = 0;
+    for (const n of this.droneNodes) {
+      try {
+        n.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    this.droneNodes = [];
+  }
+
+  /** Continuous low drone and cave wind, each slowly modulated by an LFO. */
+  private startDrone() {
+    const ctx = this.ctx!;
+    const bus = this.musicBus;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 180;
+    filter.Q.value = 4;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.05;
+    const lfoAmt = ctx.createGain();
+    lfoAmt.gain.value = 70;
+    lfo.connect(lfoAmt).connect(filter.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + 4);
+    filter.connect(g).connect(bus);
+    const nodes: AudioScheduledSourceNode[] = [lfo];
+    for (const [m, det] of [[26, -6], [26, 5], [33, 0]] as const) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = midi(m);
+      o.detune.value = det;
+      o.connect(filter);
+      nodes.push(o);
+    }
+    // Wind: looping noise through a wandering band-pass.
+    const wind = ctx.createBufferSource();
+    wind.buffer = this.noiseBuf;
+    wind.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 500;
+    bp.Q.value = 6;
+    const wl = ctx.createOscillator();
+    wl.frequency.value = 0.08;
+    const wla = ctx.createGain();
+    wla.gain.value = 300;
+    wl.connect(wla).connect(bp.frequency);
+    const wg = ctx.createGain();
+    wg.gain.value = 0.05;
+    wind.connect(bp).connect(wg).connect(bus);
+    nodes.push(wind, wl);
+    for (const n of nodes) n.start();
+    this.droneNodes = nodes;
   }
 
   private schedule() {
@@ -267,7 +328,7 @@ class AudioEngine {
     const eighth = 60 / AudioEngine.TEMPO / 2;
     // If the tab was asleep, skip ahead instead of firing a burst of notes.
     if (this.nextNoteTime < ctx.currentTime - 0.2) this.nextNoteTime = ctx.currentTime + 0.05;
-    while (this.nextNoteTime < ctx.currentTime + 0.15) {
+    while (this.nextNoteTime < ctx.currentTime + 0.2) {
       this.scheduleStep(this.stepIdx, this.nextNoteTime, eighth);
       this.nextNoteTime += eighth;
       this.stepIdx = (this.stepIdx + 1) % 64;
@@ -275,32 +336,35 @@ class AudioEngine {
   }
 
   private scheduleStep(step: number, t: number, eighth: number) {
-    const inLoop = step % 32;
-    const bar = AudioEngine.BARS[Math.floor(inLoop / 8)];
-    const beat = inLoop % 8;
+    const barIdx = Math.floor(step / 8); // 0..7
+    const bar = AudioEngine.BARS[barIdx % 4];
+    const beat = step % 8;
     const bus = this.musicBus;
+    const barLen = eighth * 8;
 
-    // Bass: a pulse on every beat, longer note on the downbeat.
-    if (beat % 2 === 0) {
-      this.tone(midi(bar.bass), t, beat === 0 ? eighth * 3.5 : eighth * 1.5, { type: 'triangle', gain: beat === 0 ? 0.32 : 0.2, dest: bus });
-    }
-    // Arpeggio into the echo.
-    const n = bar.arp[AudioEngine.ARP[beat]];
-    const g = this.tone(midi(n), t, eighth * 0.9, { type: 'square', gain: 0.035, dest: bus });
-    g.connect(this.echo);
-    // Lead melody every second loop.
-    if (step >= 32) {
-      for (const [s, m, len] of AudioEngine.LEAD) {
-        if (s === inLoop) {
-          const lg = this.tone(midi(m), t, eighth * len, { type: 'triangle', gain: 0.09, attack: 0.04, dest: bus });
-          lg.connect(this.echo);
+    if (beat === 0) {
+      // Swelling pad, slightly detuned, under a low root.
+      for (const n of bar.pad) {
+        for (const det of [0.997, 1.003]) {
+          this.tone(midi(n) * det, t, barLen * 1.05, { type: 'triangle', gain: 0.03, attack: barLen * 0.45, dest: bus });
         }
       }
+      this.tone(midi(bar.root + 12), t, barLen, { type: 'sine', gain: 0.12, attack: 0.6, dest: bus });
+      // Heartbeat: two muffled thumps.
+      this.tone(70, t, 0.25, { type: 'sine', gain: 0.35, slideTo: 40, dest: bus });
+      this.tone(65, t + 0.28, 0.3, { type: 'sine', gain: 0.25, slideTo: 38, dest: bus });
     }
-    // Soft percussion: low thump on 1, ticks on the offbeats.
-    if (beat === 0) this.noise(t, 0.12, 'lowpass', 180, 0.35, undefined, bus);
-    if (beat === 4) this.noise(t, 0.08, 'bandpass', 900, 0.1, undefined, bus);
-    if (beat % 2 === 1) this.noise(t, 0.03, 'highpass', 6000, 0.035, undefined, bus);
+    // Sparse bells into the echo.
+    for (const [b, st, m] of AudioEngine.BELLS) {
+      if (b === barIdx && st === beat) {
+        const g = this.tone(midi(m), t, 2.2, { type: 'sine', gain: 0.045, dest: bus });
+        g.connect(this.echo);
+        this.tone(midi(m) * 2.76, t, 0.6, { type: 'sine', gain: 0.008, dest: this.echo });
+      }
+    }
+    // A distant metallic scrape now and then.
+    if (barIdx === 3 && beat === 4) this.noise(t, 1.6, 'bandpass', 2400, 0.035, 500, this.echo);
+    if (barIdx === 7 && beat === 2) this.noise(t, 2.2, 'bandpass', 900, 0.04, 2000, this.echo);
   }
 }
 
