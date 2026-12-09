@@ -40,6 +40,8 @@ export const MONSTERS: Record<string, MonsterDef> = {
   slag: { key: 'slag', name: 'Schlackenknecht', sprite: 'slag', hp: 30, atk: 7, def: 3, xp: 14, ai: 'melee', traits: ['fireImmune'] },
   shade: { key: 'shade', name: 'Schattenwandler', sprite: 'shade', hp: 14, atk: 7, def: 1, xp: 12, ai: 'melee', traits: ['blink', 'stealth'] },
   voidcaster: { key: 'voidcaster', name: 'Leerenseher', sprite: 'voidcaster', hp: 12, atk: 6, def: 1, xp: 12, ai: 'ranged', range: 6 },
+  wolf: { key: 'wolf', name: 'Aschenwolf', sprite: 'wolf', hp: 9, atk: 4, def: 0, xp: 4, ai: 'melee' },
+  bandit: { key: 'bandit', name: 'Wegelagerer', sprite: 'bandit', hp: 13, atk: 5, def: 1, xp: 6, ai: 'melee' },
   // Bosses
   boss: { key: 'boss', name: 'Aschenkoloss', sprite: 'boss', hp: 60, atk: 8, def: 2, xp: 60, ai: 'melee', baseDepth: 3 },
   witch: { key: 'witch', name: 'Moorhexe', sprite: 'witch', hp: 80, atk: 10, def: 2, xp: 90, ai: 'ranged', range: 6, traits: ['poison', 'summoner'], summon: 'wisp', baseDepth: 6 },

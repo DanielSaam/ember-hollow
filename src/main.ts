@@ -4,6 +4,7 @@ import { audio } from './audio';
 import { TILE, SPRITES, rebuildSprites } from './sprites';
 import { BLESSINGS } from './content';
 import { TALENTS, TREES, CLASS_TREES, TIER_LEVEL, ACTIVE_SLOTS, cooldownFor } from './talents';
+import { siteById, buyPrice, sellPrice, potionPrice, restPrice, type Quest } from './world';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass, resetMeta } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
@@ -87,11 +88,14 @@ function blessingRow() {
 function renderHud() {
   const p = game.player;
   if (!p) return;
-  $('depth').textContent = `Tiefe ${game.depth} · ${game.biome.name}`;
+  const site = game.site;
+  $('depth').textContent = site
+    ? `${site.name}${site.floors > 1 ? ` ${game.zone!.floor}/${site.floors}` : ''} · Gefahr ${game.depth}`
+    : `Glutsenke · Gefahr ${game.depth}`;
   $('stats').innerHTML = `
     ${bar(p.hp, p.maxHp, '#c0392b', `LP ${Math.max(0, p.hp)} / ${p.maxHp}`)}
     ${bar(p.xp, game.xpNext, '#b7862f', `Stufe ${game.level} · EP ${p.xp} / ${game.xpNext}`)}
-    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span><span class="shards">◆ ${game.shards}</span></div>
+    <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span class="gold">${game.gold} Gold</span><span class="shards">◆ ${game.shards}</span></div>
     ${p.poison > 0 || p.burn > 0 ? `<div class="row status">${p.poison > 0 ? `<span class="poison">Vergiftet (${p.poison})</span>` : ''}${p.burn > 0 ? `<span class="burning">Brennt (${p.burn})</span>` : ''}</div>` : ''}
     <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>
     ${blessingRow()}`;
@@ -132,7 +136,10 @@ function renderHud() {
   const potion = $('btn-potion') as HTMLButtonElement;
   potion.textContent = `Heiltrank (${game.potions})`;
   potion.disabled = game.potions === 0;
-  ($('btn-stairs') as HTMLButtonElement).disabled = !game.onStairs;
+  const stairs = $('btn-stairs') as HTMLButtonElement;
+  stairs.disabled = !game.onStairs;
+  stairs.textContent = game.onStairs ? game.stairsLabel : game.zone ? 'Hinabsteigen' : 'Betreten';
+  renderTown();
 
   const log = $('log');
   log.innerHTML = game.log
@@ -141,6 +148,75 @@ function renderHud() {
     .join('');
 
   renderOverlay();
+}
+
+// ---------- town of Varn ----------
+const townEl = $('town');
+let townTab: 'shop' | 'inn' | 'quests' = 'shop';
+
+function questLine(q: Quest) {
+  const site = siteById(q.site);
+  const prog = q.goal > 1 ? ` (${q.progress}/${q.goal})` : q.progress >= q.goal ? ' (erledigt)' : '';
+  return `<b>${q.text}</b><small>${site ? site.name + ' · ' : ''}Belohnung ${q.gold} Gold, ${q.shards} ◆${prog}</small>`;
+}
+
+function questList() {
+  const active = game.quests.filter((q) => q.state === 'active');
+  if (!active.length) return '';
+  return `<h3>Aufträge</h3>${active.map((q) => `<div class="quest ${q.progress >= q.goal ? 'ready' : ''}">${questLine(q)}${q.progress >= q.goal ? '<small class="ready-note">In Varn abholen</small>' : ''}</div>`).join('')}`;
+}
+
+function renderTown() {
+  if (!game.townOpen || game.state !== 'playing') {
+    townEl.classList.add('hidden');
+    return;
+  }
+  const d = game.baseDanger();
+  const tabs = [['shop', 'Händler'], ['inn', 'Gasthaus'], ['quests', 'Aufträge']] as const;
+  let body = '';
+  if (townTab === 'shop') {
+    const stock = game.shop.map((it, i) => {
+      const diff = diffStats(it, game.equipment[game.slotFor(it)]);
+      return `<button class="trow" data-buy="${i}" ${game.gold < buyPrice(it) ? 'disabled' : ''}>
+        <span class="tleft">${itemLabel(it)}<span class="idiff">${formatStats(diff).map((t) => `<b class="${t.startsWith('+') ? 'up' : 'down'}">${t}</b>`).join(' ')}</span></span>
+        <span class="price">${buyPrice(it)} G</span></button>`;
+    }).join('') || '<p class="empty">Ausverkauft. Neue Ware gibt es, wenn du von einem Abenteuer zurückkehrst.</p>';
+    const sell = game.bag.map((it, i) => `<button class="trow" data-sell="${i}">
+        <span class="tleft">${itemLabel(it)}</span><span class="price">+${sellPrice(it)} G</span></button>`).join('') || '<p class="empty">Dein Rucksack ist leer.</p>';
+    body = `<h3>Kaufen</h3>
+      <button class="trow" data-potion ${game.gold < potionPrice(d) ? 'disabled' : ''}><span class="tleft"><span class="iname">Heiltrank</span><span class="istats">Heilt 50 % deiner LP · du hast ${game.potions}</span></span><span class="price">${potionPrice(d)} G</span></button>
+      ${stock}
+      <h3>Verkaufen</h3>${sell}`;
+  } else if (townTab === 'inn') {
+    const p = game.player;
+    body = `<h3>Gasthaus „Zur letzten Glut“</h3>
+      <p class="camp-intro">Ein warmes Bett und eine Schale Eintopf: volle Lebenspunkte, Gift und Feuer geheilt, alle Abklingzeiten zurückgesetzt.</p>
+      <p>LP ${p.hp} / ${p.maxHp}</p>
+      <button class="primary wide" data-rest ${game.gold < restPrice(d) ? 'disabled' : ''}>Rasten · ${restPrice(d)} Gold</button>`;
+  } else {
+    const offered = game.quests.filter((q) => q.state === 'offered');
+    const active = game.quests.filter((q) => q.state === 'active');
+    body = `<h3>Deine Aufträge</h3>${active.map((q) => `<div class="quest ${q.progress >= q.goal ? 'ready' : ''}">${questLine(q)}${q.progress >= q.goal ? `<button data-claim="${q.id}" class="primary">Belohnung abholen</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine. Nimm einen Auftrag von der Tafel an.</p>'}
+      <h3>Auftragstafel</h3>${offered.map((q) => `<div class="quest">${questLine(q)}<button data-accept="${q.id}">Annehmen</button></div>`).join('') || '<p class="empty">Die Tafel ist leer.</p>'}`;
+  }
+  townEl.innerHTML = `<div class="talents-inner town-inner">
+    <div class="camp-head"><h2>Varn</h2><span class="wallet">${game.gold} Gold</span></div>
+    <div class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${townTab === id ? 'on' : ''}">${label}${id === 'quests' && game.quests.some((q) => q.state === 'active' && q.progress >= q.goal) ? ' ●' : ''}</button>`).join('')}</div>
+    ${body}
+    <div class="camp-foot"><button id="town-close" class="primary">Varn verlassen</button></div>
+  </div>`;
+  townEl.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => (b.onclick = () => { townTab = b.dataset.tab as typeof townTab; renderTown(); }));
+  townEl.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((b) => (b.onclick = () => game.buyItem(Number(b.dataset.buy))));
+  townEl.querySelectorAll<HTMLButtonElement>('[data-sell]').forEach((b) => (b.onclick = () => game.sellItem(Number(b.dataset.sell))));
+  townEl.querySelectorAll<HTMLButtonElement>('[data-accept]').forEach((b) => (b.onclick = () => game.acceptQuest(Number(b.dataset.accept))));
+  townEl.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((b) => (b.onclick = () => game.claimQuest(Number(b.dataset.claim))));
+  townEl.querySelector<HTMLButtonElement>('[data-potion]')!?.addEventListener('click', () => game.buyPotion());
+  townEl.querySelector<HTMLButtonElement>('[data-rest]')?.addEventListener('click', () => game.rest());
+  $('town-close').onclick = () => game.closeTown();
+  if (townEl.classList.contains('hidden')) {
+    townEl.classList.remove('hidden');
+    townEl.scrollTop = 0;
+  }
 }
 
 /** Use the ability in bar slot `slot` (0-based). */
@@ -271,6 +347,7 @@ function renderGear() {
     <h3 class="${free ? 'points' : ''}">Attribute${free ? ` · ${free} ${free === 1 ? 'Punkt' : 'Punkte'} frei` : ''}</h3>
     ${attrRows}
     ${free ? '' : '<div class="empty">Mit jedem Stufenaufstieg bekommst du 2 neue Punkte.</div>'}
+    ${questList()}
     ${takenBlessings().length ? `<h3>Segen · bis zum Ende des Laufs</h3>${takenBlessings().map((b) => `<div class="blessing"><b>✦ ${b.name}</b><small>${b.desc}</small></div>`).join('')}` : ''}
     <h3>Ausrüstung</h3>`;
   gear.querySelectorAll<HTMLButtonElement>('[data-attr]').forEach((b) => {
@@ -344,7 +421,7 @@ function renderOverlay() {
   applyMinimap();
   renderShrine();
   const m = game.meta;
-  const metaLine = `<p class="meta">Läufe ${m.runs} · Größte Tiefe ${m.bestDepth} · Höchste Stufe ${m.bestLevel} · Gegner besiegt ${m.totalKills}</p>`;
+  const metaLine = `<p class="meta">Läufe ${m.runs} · Siege ${m.wins ?? 0} · Größte Gefahr ${m.bestDepth} · Höchste Stufe ${m.bestLevel} · Gegner besiegt ${m.totalKills}</p>`;
   const saved = game.savedRunInfo();
   if (game.state === 'title' && saved) {
     overlay.innerHTML = `
@@ -359,20 +436,30 @@ function renderOverlay() {
   } else if (game.state === 'title') {
     overlay.innerHTML = `
       <h2>Ember Hollow</h2>
-      <p>Unter der erloschenen Stadt Varn glimmt die Glutsenke. Als Glutklinge steigst du hinab, so tief du kannst.
+      <p>Rund um die erloschene Stadt Varn glimmt die Glutsenke. Erkunde die Oberwelt, nimm Aufträge an und befreie die Dungeons in der Reihenfolge, die du wählst.
       Der Tod ist endgültig, doch jeder Lauf bringt dich weiter.</p>
       <p class="controls">${mobileQuery.matches
         ? 'Tippen: hinlaufen oder angreifen · Wischen: ein Schritt · Auf dich tippen: warten · Fähigkeit gedrückt halten: Info'
-        : 'Bewegen: Pfeiltasten/WASD/Numpad oder Klick · Fähigkeiten: 1–4 · Trank: 5 · Warten: Leertaste'}</p>
+        : 'Bewegen: Pfeiltasten/WASD/Numpad oder Klick · Fähigkeiten: 1–5 · Trank: H · Talente: T · Warten: Leertaste'}</p>
       <div class="overlay-buttons">
         <button id="start">Neuer Lauf als ${selectedClassName()}</button>
         <button id="open-camp">Lager · ◆ ${m.shards}</button>
       </div>
       ${metaLine}`;
+  } else if (game.state === 'won') {
+    overlay.innerHTML = `
+      <h2>Sieg!</h2>
+      <p>Der Leerenwächter ist gefallen und die Glutsenke ist frei. ${game.classDef.name}, Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
+      <p class="gain">Du bringst <b>${game.shards} ◆ Glutsplitter</b> mit nach Hause.</p>
+      <div class="overlay-buttons">
+        <button id="open-camp">Ins Lager · ◆ ${m.shards}</button>
+        <button id="start">Neuer Lauf [R]</button>
+      </div>
+      ${metaLine}`;
   } else if (game.state === 'dead') {
     overlay.innerHTML = `
       <h2>${game.abandoned ? 'Aufgegeben' : 'Gefallen'}</h2>
-      <p>${game.abandoned ? 'Lauf aufgegeben' : `Getötet von <b>${game.deathCause}</b>`} auf Tiefe ${game.depth}, Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
+      <p>${game.abandoned ? 'Lauf aufgegeben' : `Getötet von <b>${game.deathCause}</b>`} ${game.site ? `in ${game.site.name}` : 'in der Oberwelt'} (Gefahr ${game.depth}), Stufe ${game.level}, nach ${game.turn} Runden und ${game.kills} besiegten Gegnern.</p>
       <p class="gain">Du behältst <b>${game.shards} ◆ Glutsplitter</b>. Gib sie im Lager für dauerhafte Verbesserungen aus.</p>
       <div class="overlay-buttons">
         <button id="open-camp">Ins Lager · ◆ ${m.shards}</button>
@@ -504,6 +591,10 @@ window.addEventListener('keydown', (ev) => {
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
   if (!camp.classList.contains('hidden')) {
     if (key === 'Escape') closeCamp();
+    return;
+  }
+  if (game.townOpen) {
+    if (key === 'Escape') game.closeTown();
     return;
   }
   if (!talentsEl.classList.contains('hidden')) {

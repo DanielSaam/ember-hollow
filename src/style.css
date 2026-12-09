@@ -344,3 +344,28 @@ button.row.blessings {
 @media (max-width: 760px) {
   .ability .name { word-break: normal; overflow-wrap: normal; hyphens: auto; -webkit-hyphens: auto; }
 }
+/* ---------- town ---------- */
+#town {
+  position: fixed; inset: 0; z-index: 34; overflow-y: auto; background: var(--bg);
+  padding: calc(12px + env(safe-area-inset-top)) 12px 0;
+}
+#town.hidden { display: none; }
+.town-inner { max-width: 680px; }
+#town h2 { color: var(--accent); margin: 0; letter-spacing: 3px; text-transform: uppercase; }
+#town h3 { font-weight: normal; text-transform: uppercase; letter-spacing: 1px; font-size: 14px; margin: 14px 0 8px; color: var(--glow); }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.tabs button.on { border-color: var(--glow); color: var(--glow); background: #2a2016; }
+.trow { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; text-align: left; margin-bottom: 6px; padding: 8px 10px; }
+.trow .tleft { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trow .price { color: #f6d55c; white-space: nowrap; }
+.quest { border: 1px solid var(--border); background: #15111b; padding: 8px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.quest b { font-weight: normal; color: #fff; }
+.quest small { color: #8a8296; font-size: 11px; }
+.quest.ready { border-color: #5a4a2a; }
+.quest .ready-note { color: #7fbf6a; }
+.quest button { align-self: flex-end; padding: 8px 12px; font-size: 12px; }
+button.wide { width: 100%; min-height: 48px; }
+.gold { color: #f6d55c; }
+@media (max-width: 760px) {
+  #town .camp-foot { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
+}

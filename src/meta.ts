@@ -4,6 +4,8 @@ export interface Meta {
   bestDepth: number;
   bestLevel: number;
   totalKills: number;
+  /** Runs won by defeating the Leere's warden. */
+  wins?: number;
   /** Glutsplitter: currency earned in runs and spent in the camp. */
   shards: number;
   upgrades: Record<string, number>;

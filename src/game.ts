@@ -4,6 +4,7 @@ import { MONSTERS, BIOMES, ELITES, BLESSINGS, NO_BLESSINGS, biomeFor, isBossDept
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import type { Sfx } from './audio';
 import { TALENTS, TREES, CLASS_TREES, CLASS_STARTERS, TIER_LEVEL, ACTIVE_SLOTS, TALENT_POINTS_START, TALENT_POINTS_PER_LEVEL, TV, cooldownFor } from './talents';
+import { W, SITES, WORLD_BIOME, siteById, generateWorld, makeQuests, syncQuestIds, buyPrice, sellPrice, potionPrice, restPrice, type World, type Quest } from './world';
 import { randomItem, starterWeapon, sumStats, baseOf, itemScore, emptyEquipment, RARITY, type Item, type EquipSlot } from './loot';
 
 export const MAP_W = 60;
@@ -18,6 +19,15 @@ const enum T {
   Lava = 4,
   Shrine = 5,
   ShrineUsed = 6,
+  // Overworld (values shared with world.ts W)
+  Grass = 7,
+  Tree = 8,
+  Water = 9,
+  Mountain = 10,
+  Road = 11,
+  Town = 12,
+  Entrance = 13,
+  StairsUp = 14,
 }
 
 export interface Actor {
@@ -75,7 +85,7 @@ interface Flash {
   age: number;
 }
 
-export type GameState = 'title' | 'playing' | 'dead';
+export type GameState = 'title' | 'playing' | 'dead' | 'won';
 
 const RUN_KEY = 'ember-hollow-run-v1';
 
@@ -147,7 +157,35 @@ export class Game {
   shrineChoice: BlessingDef[] | null = null;
   banner: { text: string; sub: string; color: string; age: number } | null = null;
   get biome() {
-    return biomeFor(this.depth);
+    return this.zone ? siteById(this.zone.site)!.biome : WORLD_BIOME;
+  }
+  /** Where the player is: null on the overworld, else a site and floor. */
+  zone: { site: string; floor: number } | null = null;
+  worldSeed = 1;
+  world: World | null = null;
+  worldExplored = new Uint8Array(MAP_W * MAP_H);
+  cleared: string[] = [];
+  gold = 0;
+  quests: Quest[] = [];
+  shop: Item[] = [];
+  /** True while the town screen is open (the UI shows a modal). */
+  townOpen = false;
+  get site() {
+    return this.zone ? siteById(this.zone.site) : undefined;
+  }
+  get mainCleared() {
+    return this.cleared.filter((id) => siteById(id)?.kind === 'main').length;
+  }
+  /** Danger of the next area: grows with every main dungeon cleared, whatever the order. */
+  baseDanger(kind: 'main' | 'side' | 'world' = 'main') {
+    return 1 + 3 * this.mainCleared + (kind === 'side' ? 1 : 0);
+  }
+  get stairsLabel() {
+    const t = this.map[this.idx(this.player.x, this.player.y)];
+    if (t === T.Entrance) return 'Betreten';
+    if (t === T.StairsUp) return 'Verlassen';
+    if (t === T.Stairs && this.zone && this.zone.floor >= (this.site?.floors ?? 1)) return 'Ausgang';
+    return 'Hinabsteigen';
   }
   /** Visible map area in tiles; set by the UI depending on screen size. */
   viewW = 25;
@@ -159,7 +197,11 @@ export class Game {
   onChange: () => void = () => {};
   sfx: (s: Sfx) => void = () => {};
 
-  private fov = new ROT.FOV.PreciseShadowcasting((x, y) => this.inBounds(x, y) && this.map[this.idx(x, y)] !== T.Wall);
+  private fov = new ROT.FOV.PreciseShadowcasting((x, y) => {
+    if (!this.inBounds(x, y)) return false;
+    const t = this.map[this.idx(x, y)];
+    return t !== T.Wall && t !== T.Tree && t !== T.Mountain;
+  });
 
   // ---------- helpers ----------
   idx(x: number, y: number) {
@@ -169,7 +211,9 @@ export class Game {
     return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H;
   }
   isWalkable(x: number, y: number) {
-    return this.inBounds(x, y) && this.map[this.idx(x, y)] !== T.Wall;
+    if (!this.inBounds(x, y)) return false;
+    const t = this.map[this.idx(x, y)];
+    return t !== T.Wall && t !== T.Water && t !== T.Mountain;
   }
   monsterAt(x: number, y: number) {
     return this.monsters.find((m) => m.x === x && m.y === y);
@@ -189,7 +233,8 @@ export class Game {
     if (this.log.length > 60) this.log.shift();
   }
   get onStairs() {
-    return this.map[this.idx(this.player.x, this.player.y)] === T.Stairs;
+    const t = this.map[this.idx(this.player.x, this.player.y)];
+    return t === T.Stairs || t === T.Entrance || t === T.StairsUp;
   }
 
   // ---------- run lifecycle ----------
@@ -238,9 +283,205 @@ export class Game {
     this.state = 'playing';
     this.meta.runs++;
     saveMeta(this.meta);
-    this.newLevel();
-    this.msg(`Als ${cls.name} steigst du hinab in die Glutsenke. Finde die Treppe nach unten.`, '#f6d55c');
+    this.worldSeed = ROT.RNG.getUniformInt(1, 2 ** 30);
+    this.worldExplored = new Uint8Array(MAP_W * MAP_H);
+    this.cleared = [];
+    this.gold = 0;
+    this.quests = [];
+    this.shop = [];
+    this.townOpen = false;
+    this.zone = null;
+    this.enterWorld(null);
+    this.msg(`Als ${cls.name} brichst du von Varn aus auf. Wähle selbst, welchen Ort du zuerst erkundest.`, '#f6d55c');
     this.onChange();
+  }
+
+  // ---------- overworld ----------
+  /** Show the overworld; arriving from `fromSite` puts you at its entrance, else in town. */
+  enterWorld(fromSite: string | null) {
+    this.zone = null;
+    this.depth = this.baseDanger();
+    this.world = generateWorld(this.worldSeed);
+    this.map.set(this.world.map);
+    this.explored.set(this.worldExplored);
+    this.bones.clear();
+    this.potionsOnFloor.clear();
+    this.itemsOnFloor.clear();
+    this.trapsHidden.clear();
+    this.trapsRevealed.clear();
+    this.shrineChoice = null;
+    this.monsters = [];
+    for (let i = 0; i < this.floorVariant.length; i++) this.floorVariant[i] = ROT.RNG.getUniformInt(0, 3);
+    const [px, py] = fromSite ? this.world.sitePos[fromSite] : this.world.town;
+    this.player.x = px;
+    this.player.y = py;
+    // A few wolves and bandits roam the wilds, more the further the story goes.
+    const count = 5 + 2 * this.mainCleared;
+    const weights: Record<string, number> = { ...WORLD_BIOME.pool };
+    const [tx, ty] = this.world.town;
+    for (let n = 0, tries = 0; n < count && tries < 400; tries++) {
+      const x = ROT.RNG.getUniformInt(2, MAP_W - 3);
+      const y = ROT.RNG.getUniformInt(2, MAP_H - 3);
+      const t = this.map[this.idx(x, y)];
+      if ((t !== T.Grass && t !== T.Road) || this.monsterAt(x, y)) continue;
+      if (Math.abs(x - tx) + Math.abs(y - ty) < 9 || this.dist({ x, y }, this.player) < 8) continue;
+      this.spawn(MONSTERS[String(ROT.RNG.getWeightedValue(weights))], x, y, true);
+      n++;
+    }
+    // Varn's people know where the dangerous places are: town and entrances start revealed.
+    const reveal = (x: number, y: number) => {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.inBounds(x + dx, y + dy)) this.explored[this.idx(x + dx, y + dy)] = 1;
+    };
+    reveal(...this.world.town);
+    for (const pos of Object.values(this.world.sitePos)) reveal(...pos);
+    if (fromSite || !this.shop.length) this.restockShop();
+    this.computeFov();
+    this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
+    if (!fromSite) this.banner = { text: WORLD_BIOME.name, sub: WORLD_BIOME.intro, color: WORLD_BIOME.color, age: 0 };
+  }
+
+  private restockShop() {
+    const d = this.baseDanger() + 1;
+    this.shop = Array.from({ length: 5 }, () => randomItem(d, ROT.RNG.getUniform() < 0.5 ? 1 : 0, rank(this.meta, 'luck')));
+  }
+
+  /** Step into a dungeon or side site from its entrance. */
+  private enterSite(id: string) {
+    const site = siteById(id);
+    if (!site) return;
+    if (this.cleared.includes(id)) {
+      this.fail(`${site.name} ist bereits befreit.`);
+      this.onChange();
+      return;
+    }
+    if (id === 'leere' && this.mainCleared < 3) {
+      this.fail('Ein Siegel aus Schatten versperrt den Weg. Besiege erst die drei anderen Wächter.');
+      this.onChange();
+      return;
+    }
+    this.worldExplored.set(this.explored);
+    this.zone = { site: id, floor: 1 };
+    this.depth = this.baseDanger(site.kind);
+    this.sfx('descend');
+    this.newLevel();
+    this.msg(`Du betrittst ${site.name}.`, site.biome.color);
+    this.saveRun();
+    this.onChange();
+  }
+
+  /** Back to the overworld from a dungeon. */
+  private leaveSite() {
+    const site = this.site;
+    this.enterWorld(this.zone?.site ?? null);
+    this.msg(site && this.cleared.includes(site.id) ? `Du verlässt ${site.name} als Sieger.` : 'Du kehrst an die Oberfläche zurück.', '#9fd86a');
+    this.saveRun();
+    this.onChange();
+  }
+
+  // ---------- town ----------
+  private openTown() {
+    this.travel = null;
+    this.townOpen = true;
+    const offered = this.quests.filter((q) => q.state === 'offered');
+    if (offered.length < 2) {
+      this.quests = this.quests.filter((q) => q.state !== 'offered');
+      this.quests.push(...makeQuests(this.cleared, this.baseDanger(), this.quests, this.mainCleared));
+    }
+    this.msg('Du erreichst Varn. Händler, Gasthaus und die Auftragstafel erwarten dich.', '#f6d55c');
+  }
+  closeTown() {
+    this.townOpen = false;
+    this.onChange();
+  }
+  buyItem(i: number) {
+    const it = this.shop[i];
+    if (!it || !this.townOpen) return;
+    const price = buyPrice(it);
+    if (this.gold < price) return this.townFail('Nicht genug Gold.');
+    if (this.bag.length >= this.bagSize) return this.townFail('Dein Rucksack ist voll.');
+    this.gold -= price;
+    this.shop.splice(i, 1);
+    this.bag.push(it);
+    this.sfx('pickup');
+    this.msg(`Gekauft: ${it.name} für ${price} Gold.`, RARITY[it.rarity].color);
+    this.saveRun();
+    this.onChange();
+  }
+  buyPotion() {
+    const price = potionPrice(this.baseDanger());
+    if (!this.townOpen) return;
+    if (this.gold < price) return this.townFail('Nicht genug Gold.');
+    this.gold -= price;
+    this.potions++;
+    this.sfx('potion');
+    this.msg(`Heiltrank gekauft (${price} Gold).`, '#d98c8c');
+    this.saveRun();
+    this.onChange();
+  }
+  sellItem(bagIndex: number) {
+    const it = this.bag[bagIndex];
+    if (!it || !this.townOpen) return;
+    const price = sellPrice(it);
+    this.bag.splice(bagIndex, 1);
+    this.gold += price;
+    this.msg(`Verkauft: ${it.name} für ${price} Gold.`, '#e6b35c');
+    this.saveRun();
+    this.onChange();
+  }
+  rest() {
+    const price = restPrice(this.baseDanger());
+    if (!this.townOpen) return;
+    const p = this.player;
+    if (p.hp >= p.maxHp && !p.poison && !p.burn && Object.values(this.talentCd).every((v) => !v)) return this.townFail('Du bist ausgeruht.');
+    if (this.gold < price) return this.townFail('Nicht genug Gold.');
+    this.gold -= price;
+    p.hp = p.maxHp;
+    p.poison = p.burn = 0;
+    this.talentCd = {};
+    this.rebuildAbilities();
+    this.sfx('heal');
+    this.msg(`Du rastest im Gasthaus „Zur letzten Glut“ (${price} Gold) und bist wieder bei Kräften.`, '#5fae4e');
+    this.saveRun();
+    this.onChange();
+  }
+  acceptQuest(id: number) {
+    const q = this.quests.find((x) => x.id === id);
+    if (!q || q.state !== 'offered') return;
+    if (this.quests.filter((x) => x.state === 'active').length >= 3) return this.townFail('Du hast schon 3 Aufträge.');
+    q.state = 'active';
+    this.msg(`Auftrag angenommen: ${q.text}`, '#f6d55c');
+    this.saveRun();
+    this.onChange();
+  }
+  claimQuest(id: number) {
+    const q = this.quests.find((x) => x.id === id);
+    if (!q || q.state !== 'active' || q.progress < q.goal) return;
+    q.state = 'done';
+    this.gold += q.gold;
+    const sh = this.gainShards(q.shards);
+    this.sfx('levelup');
+    this.msg(`Auftrag erfüllt! +${q.gold} Gold, +${sh} ◆`, '#f6d55c');
+    this.quests = this.quests.filter((x) => x.state !== 'done');
+    this.saveRun();
+    this.onChange();
+  }
+  private townFail(text: string) {
+    this.fail(text);
+    this.onChange();
+  }
+
+  /** The Leere's warden fell: the run is won. */
+  private win() {
+    this.state = 'won';
+    this.sfx('levelup');
+    const bonus = this.gainShards(40);
+    this.meta.totalKills += this.kills;
+    this.meta.shards += this.shards;
+    this.meta.wins = (this.meta.wins ?? 0) + 1;
+    if (this.level > this.meta.bestLevel) this.meta.bestLevel = this.level;
+    this.clearSavedRun();
+    saveMeta(this.meta);
+    this.msg(`Der Leerenwächter ist gefallen. Die Glutsenke ist frei! (+${bonus} ◆)`, '#f6d55c');
   }
 
   private newLevel() {
@@ -353,7 +594,8 @@ export class Game {
       if (!spot) continue;
       this.spawn(MONSTERS[String(ROT.RNG.getWeightedValue(weights))], spot[0], spot[1], true);
     }
-    if (isBossDepth(this.depth)) {
+    const site = this.site!;
+    if (this.zone!.floor >= site.floors) {
       let spot: [number, number] = [sx, sy];
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
         if (this.map[this.idx(sx + dx, sy + dy)] === T.Floor) {
@@ -361,8 +603,17 @@ export class Game {
           break;
         }
       }
-      this.spawn(MONSTERS[biome.boss], spot[0], spot[1], false);
-      this.msg('Ein tiefes Grollen erschüttert die Halle. Etwas Mächtiges bewacht die Treppe.', '#e67e22');
+      const boss = this.spawn(MONSTERS[biome.boss], spot[0], spot[1], false);
+      if (site.kind === 'side') {
+        // Side sites are guarded by an oversized champion instead of a real boss.
+        boss.boss = true;
+        boss.name = `Wächter ${boss.name}`;
+        boss.hp = boss.maxHp = Math.round(boss.hp * 3);
+        boss.atk = Math.round(boss.atk * 1.3);
+        boss.def += 1;
+        boss.xp *= 3;
+      }
+      this.msg(site.kind === 'side' ? 'Ein Wächter hütet den Schatz dieses Ortes.' : 'Ein tiefes Grollen erschüttert die Halle. Etwas Mächtiges bewacht den Ausgang.', '#e67e22');
     }
 
     // ---- loot, traps, shrine ----
@@ -388,7 +639,8 @@ export class Game {
 
     this.computeFov();
     this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
-    if (this.depth === 1 || (this.depth - 1) % 3 === 0) {
+    if (this.zone!.floor === 1) {
+      this.map[this.idx(start[0], start[1])] = T.StairsUp;
       this.banner = { text: biome.name, sub: biome.intro, color: biome.color, age: 0 };
       this.msg(`${biome.name}: ${biome.intro}`, biome.color);
     }
@@ -396,14 +648,15 @@ export class Game {
 
   private spawn(def: MonsterDef, x: number, y: number, canBeElite: boolean) {
     // Bosses are balanced for their own depth and only grow when met again deeper down.
-    const lvl = def.baseDepth ? Math.max(0, this.depth - def.baseDepth) : this.depth - 1;
-    const hpScale = (1 + 0.32 * lvl) * (def.baseDepth ? 1.3 : 1);
-    const atkScale = 1 + 0.2 * lvl;
+    // (Their level can be negative when a dungeon is tackled early.)
+    const lvl = def.baseDepth ? this.depth - def.baseDepth : this.depth - 1;
+    const hpScale = Math.max(0.5, 1 + 0.32 * lvl) * (def.baseDepth ? 1.3 : 1);
+    const atkScale = Math.max(0.55, 1 + 0.2 * lvl);
     const m: Actor = {
       name: def.name, sprite: def.sprite, x, y,
       hp: Math.round(def.hp * hpScale), maxHp: Math.round(def.hp * hpScale),
-      atk: Math.round(def.atk * atkScale), def: def.def + Math.floor(lvl / 2),
-      xp: Math.round(def.xp * (1 + 0.2 * lvl)), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false,
+      atk: Math.round(def.atk * atkScale), def: Math.max(0, def.def + Math.floor(lvl / 2)),
+      xp: Math.round(def.xp * Math.max(0.5, 1 + 0.2 * lvl)), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false,
       burn: 0, poison: 0, stun: 0, crit: 8, leech: 0, ignite: 0,
       traits: [...(def.traits ?? [])], summon: def.summon, cd: 0, summons: 0, boss: !!def.baseDepth,
     };
@@ -429,7 +682,7 @@ export class Game {
 
   private computeFov() {
     this.visible.fill(0);
-    this.fov.compute(this.player.x, this.player.y, FOV_RADIUS, (x, y) => {
+    this.fov.compute(this.player.x, this.player.y, this.zone ? FOV_RADIUS : 11, (x, y) => {
       if (!this.inBounds(x, y)) return;
       const i = this.idx(x, y);
       this.visible[i] = 1;
@@ -737,7 +990,7 @@ export class Game {
 
   // ---------- player input ----------
   useAbility(i: number) {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     this.travel = null;
     const a = this.abilities[i];
     if (!a) return;
@@ -756,7 +1009,7 @@ export class Game {
   }
 
   drinkPotion() {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     this.travel = null;
     if (this.potions <= 0) {
       this.fail('Du hast keine Heiltränke.');
@@ -775,7 +1028,7 @@ export class Game {
   }
 
   move(dx: number, dy: number) {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     this.travel = null;
     this.doMove(dx, dy);
   }
@@ -802,7 +1055,9 @@ export class Game {
     }
     if (this.onStairs) {
       this.travel = null;
-      this.msg('Hier führt eine Treppe nach unten. Tippe auf dich (oder Enter) zum Hinabsteigen.', '#f6d55c');
+      const t = this.map[this.idx(this.player.x, this.player.y)];
+      if (t === T.StairsUp) this.msg('Hier geht es zurück in die Oberwelt. Tippe auf dich (oder Enter) zum Verlassen.', '#9fd86a');
+      else if (t === T.Stairs) this.msg(`Hier führt eine Treppe ${this.stairsLabel === 'Ausgang' ? 'hinaus' : 'nach unten'}. Tippe auf dich (oder Enter).`, '#f6d55c');
     }
     this.endTurn();
   }
@@ -812,6 +1067,17 @@ export class Game {
     const p = this.player;
     const i = this.idx(p.x, p.y);
     const t = this.map[i];
+    // Walking through Varn on the way elsewhere doesn't open the town screen.
+    const passing = this.travel && (this.travel.x !== p.x || this.travel.y !== p.y);
+    if (t === T.Town && this.state === 'playing' && !passing) this.openTown();
+    if (t === T.Entrance) {
+      const site = siteById(this.world?.sites.get(i) ?? '');
+      if (site) {
+        this.travel = null;
+        const status = this.cleared.includes(site.id) ? ' (befreit)' : site.id === 'leere' && this.mainCleared < 3 ? ' (versiegelt)' : '';
+        this.msg(`${site.name}${status}: ${site.blurb} Tippe auf dich oder „Betreten“.`, site.biome.color);
+      }
+    }
     if (t === T.Swamp && p.poison < 3) {
       p.poison = 3;
       this.travel = null;
@@ -869,7 +1135,7 @@ export class Game {
   }
 
   wait() {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     this.travel = null;
     this.endTurn();
   }
@@ -879,7 +1145,7 @@ export class Game {
    * monster attacks, anything else starts walking there automatically until something happens.
    */
   clickTile(x: number, y: number) {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     if (this.travel) {
       // A tap while walking just stops.
       this.travel = null;
@@ -925,6 +1191,8 @@ export class Game {
     if (this.player.x === t.x && this.player.y === t.y) return stop();
     let path = this.pathTo(t.x, t.y, t.target, true, true);
     if (path.length < 2) path = this.pathTo(t.x, t.y, t.target, true);
+    // On the overworld you may head for places you've only heard of.
+    if (path.length < 2 && !this.zone) path = this.pathTo(t.x, t.y, t.target, false, true);
     if (path.length < 2) return stop();
     const hpBefore = this.player.hp;
     this.doMove(path[1][0] - this.player.x, path[1][1] - this.player.y);
@@ -933,13 +1201,24 @@ export class Game {
   }
 
   descend() {
-    if (this.state !== 'playing' || this.shrineChoice) return;
+    if (this.state !== 'playing' || this.shrineChoice || this.townOpen) return;
     this.travel = null;
     if (!this.onStairs) {
       this.fail('Hier ist keine Treppe.');
       this.onChange();
       return;
     }
+    const t = this.map[this.idx(this.player.x, this.player.y)];
+    if (t === T.Entrance) {
+      const id = this.world?.sites.get(this.idx(this.player.x, this.player.y));
+      if (id) this.enterSite(id);
+      return;
+    }
+    if (t === T.StairsUp || !this.zone || this.zone.floor >= (this.site?.floors ?? 1)) {
+      this.leaveSite();
+      return;
+    }
+    this.zone.floor++;
     this.depth++;
     this.sfx('descend');
     if (this.depth > this.meta.bestDepth) {
@@ -949,7 +1228,7 @@ export class Game {
     this.newLevel();
     const bonus = this.gainShards(this.depth);
     this.saveRun();
-    this.msg(`Du erreichst Tiefe ${this.depth}. (+${bonus} ◆)`, '#f6d55c');
+    this.msg(`${this.site!.name}, Ebene ${this.zone.floor}. (+${bonus} ◆)`, '#f6d55c');
     this.onChange();
   }
 
@@ -1105,9 +1384,21 @@ export class Game {
     this.kills++;
     const shards = this.gainShards(Math.max(d.xp >= 4 ? 1 : 0, Math.round(d.xp / 6)) + (d.boss ? 10 : d.elite ? 2 : 0));
     this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP${shards ? `, +${shards} ◆` : ''})`, '#e6b35c');
+    this.gold += Math.max(1, Math.round(d.xp / 3)) + (d.boss ? 25 : 0);
     this.gainXp(d.xp);
     this.dropLoot(d);
-    if (d.boss) this.banner = { text: `${d.name} besiegt`, sub: 'Die Treppe ist frei.', color: '#f6d55c', age: 0 };
+    const site = this.site;
+    if (site) {
+      for (const q of this.quests) if (q.state === 'active' && q.kind === 'hunt' && q.site === site.id && q.progress < q.goal) q.progress++;
+    }
+    if (d.boss && site && !this.cleared.includes(site.id)) {
+      this.cleared.push(site.id);
+      for (const q of this.quests) if (q.state === 'active' && (q.kind === 'boss' || q.kind === 'clear') && q.site === site.id) q.progress = q.goal;
+      const bonus = this.gainShards(site.kind === 'main' ? 10 + this.depth : 4);
+      this.banner = { text: `${site.name} befreit`, sub: 'Der Ausgang führt zurück in die Oberwelt.', color: '#f6d55c', age: 0 };
+      this.msg(`${site.name} ist befreit! (+${bonus} ◆) Neue Gefahren erwachen in der Glutsenke.`, '#f6d55c');
+      if (site.id === 'leere') this.win();
+    }
     if (d.traits?.includes('explode')) this.explode(d);
   }
 
@@ -1180,7 +1471,8 @@ export class Game {
       const d = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
       if (!d) return null;
       const cls = CLASSES.find((c) => c.id === d.classId) ?? CLASSES[0];
-      return `${cls.name}, Tiefe ${d.depth}, Stufe ${d.level}`;
+      const where = d.worldSeed ? (d.zone ? siteById(d.zone.site)?.name ?? 'Dungeon' : 'Oberwelt') : `Tiefe ${d.depth}`;
+      return `${cls.name}, ${where}, Stufe ${d.level}`;
     } catch {
       return null;
     }
@@ -1193,6 +1485,8 @@ export class Game {
       map: Array.from(this.map), explored: Array.from(this.explored), floorVariant: Array.from(this.floorVariant),
       bones: [...this.bones], potionsOnFloor: [...this.potionsOnFloor], itemsOnFloor: [...this.itemsOnFloor],
       monsters: this.monsters, player: this.player, equipment: this.equipment, bag: this.bag,
+      zone: this.zone, worldSeed: this.worldSeed, cleared: this.cleared, gold: this.gold, quests: this.quests, shop: this.shop,
+      worldExplored: Array.from(this.zone ? this.worldExplored : this.explored),
       talents: this.talents, talentPoints: this.talentPoints, slots: this.slots, talentCd: this.talentCd,
       potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
       turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
@@ -1236,6 +1530,29 @@ export class Game {
       this.travel = null;
       this.abandoned = false;
       this.state = 'playing';
+      if (d.worldSeed) {
+        this.zone = d.zone;
+        this.worldSeed = d.worldSeed;
+        this.cleared = d.cleared ?? [];
+        this.gold = d.gold ?? 0;
+        this.quests = d.quests ?? [];
+        this.shop = d.shop ?? [];
+        this.worldExplored = Uint8Array.from(d.worldExplored ?? []);
+      } else {
+        // Saves from before the overworld: map the old depth onto the matching dungeon.
+        const tier = Math.min(3, Math.floor((this.depth - 1) / 3));
+        this.worldSeed = ROT.RNG.getUniformInt(1, 2 ** 30);
+        this.cleared = SITES.filter((s) => s.kind === 'main').slice(0, tier).map((s) => s.id);
+        this.zone = { site: SITES.filter((s) => s.kind === 'main')[tier].id, floor: Math.min(3, ((this.depth - 1) % 3) + 1) };
+        this.gold = 0;
+        this.quests = [];
+        this.shop = [];
+        this.worldExplored = new Uint8Array(MAP_W * MAP_H);
+      }
+      if (this.worldExplored.length !== MAP_W * MAP_H) this.worldExplored = new Uint8Array(MAP_W * MAP_H);
+      this.world = generateWorld(this.worldSeed);
+      syncQuestIds(this.quests);
+      this.townOpen = false;
       if (d.talents) {
         this.talents = d.talents;
         this.talentPoints = d.talentPoints ?? 0;
@@ -1537,7 +1854,8 @@ export class Game {
         const i = this.idx(x, y);
         if (!this.explored[i]) continue;
         const t = this.map[i];
-        ctx.fillStyle = t === T.Wall ? '#2a2431' : t === T.Swamp ? '#3f6b33' : t === T.Lava ? '#c0392b' : this.visible[i] ? '#8f87a0' : '#575066';
+        const world: Record<number, string> = { [T.Grass]: '#34482a', [T.Tree]: '#1f3018', [T.Water]: '#2a4a70', [T.Mountain]: '#5a5560', [T.Road]: '#8a7454', [T.Town]: '#e6b35c', [T.Entrance]: '#34482a' };
+        ctx.fillStyle = world[t] ?? (t === T.Wall ? '#2a2431' : t === T.Swamp ? '#3f6b33' : t === T.Lava ? '#c0392b' : this.visible[i] ? '#8f87a0' : '#575066');
         ctx.fillRect(x * px, y * px, px, px);
       }
     }
@@ -1557,6 +1875,12 @@ export class Game {
     for (let i = 0; i < this.map.length; i++) {
       if (this.map[i] === T.Stairs && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#f6d55c');
       if (this.map[i] === T.Shrine && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#5fd3c4', 2);
+      if (this.map[i] === T.StairsUp && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#9fd86a', 2);
+      if (this.map[i] === T.Town && this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#f6d55c', 4);
+      if (this.map[i] === T.Entrance && this.explored[i]) {
+        const site = siteById(this.world?.sites.get(i) ?? '');
+        mark(i % MAP_W, Math.floor(i / MAP_W), site && !this.cleared.includes(site.id) ? site.biome.color : '#6b6580', site?.kind === 'main' ? 3 : 2);
+      }
     }
     for (const i of this.potionsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), '#e0505a', 2);
     for (const [i, it] of this.itemsOnFloor) if (this.explored[i]) mark(i % MAP_W, Math.floor(i / MAP_W), RARITY[it.rarity].color, 2);
@@ -1567,6 +1891,38 @@ export class Game {
   }
 
   // ---------- rendering ----------
+  private drawWorldTile(ctx: CanvasRenderingContext2D, t: number, i: number, px: number, py: number, frame: number) {
+    if (t === T.Water) {
+      ctx.fillStyle = (frame + (i % 3)) % 3 === 0 ? '#22405e' : '#1d3550';
+      ctx.fillRect(px, py, TILE, TILE);
+      if ((i + frame) % 5 === 0) {
+        ctx.fillStyle = '#3c6a92';
+        ctx.fillRect(px + TILE * 0.25, py + TILE * 0.5, TILE * 0.4, TILE / 8);
+      }
+      return;
+    }
+    ctx.fillStyle = t === T.Road ? '#4d3f2e' : '#26331e';
+    ctx.fillRect(px, py, TILE, TILE);
+    if (t === T.Road) {
+      ctx.fillStyle = '#5e4e39';
+      if (this.floorVariant[i] < 2) ctx.fillRect(px + TILE * 0.5, py + TILE * 0.25, TILE / 8, TILE / 8);
+      return;
+    }
+    if (this.floorVariant[i] === 0) ctx.drawImage(SPRITES.grass1, px, py, TILE, TILE);
+    const over = t === T.Tree ? SPRITES.tree : t === T.Mountain ? SPRITES.mountain : t === T.Town ? SPRITES.town : t === T.Entrance ? SPRITES.entrance : null;
+    if (over) ctx.drawImage(over, px, py, TILE, TILE);
+    if (t === T.Entrance) {
+      const id = this.world?.sites.get(i);
+      const site = id ? siteById(id) : undefined;
+      if (site) {
+        // A coloured banner shows which kind of place it is; grey once cleared.
+        ctx.fillStyle = this.cleared.includes(site.id) ? '#6b6580' : site.biome.color;
+        ctx.fillRect(px + TILE * 0.75, py, TILE / 8, TILE * 0.45);
+        ctx.fillRect(px + TILE * 0.5, py, TILE * 0.25, TILE * 0.18);
+      }
+    }
+  }
+
   camera() {
     const cx = Math.max(0, Math.min(MAP_W - this.viewW, this.player.x - Math.floor(this.viewW / 2)));
     const cy = Math.max(0, Math.min(MAP_H - this.viewH, this.player.y - Math.floor(this.viewH / 2)));
@@ -1592,12 +1948,15 @@ export class Game {
         const py = vy * TILE;
         const t = this.map[i];
         const floor = tiles.floors[this.floorVariant[i]];
-        if (t === T.Wall) ctx.drawImage(tiles.wall, px, py, TILE, TILE);
+        if (t >= T.Grass && t <= T.Entrance) {
+          this.drawWorldTile(ctx, t, i, px, py, frame);
+        } else if (t === T.Wall) ctx.drawImage(tiles.wall, px, py, TILE, TILE);
         else if (t === T.Swamp) ctx.drawImage(tiles.swamp[(frame + (i % 2)) % 2], px, py, TILE, TILE);
         else if (t === T.Lava) ctx.drawImage(tiles.lava[(frame + (i % 3)) % 3], px, py, TILE, TILE);
         else {
           ctx.drawImage(floor, px, py, TILE, TILE);
           if (t === T.Stairs) ctx.drawImage(SPRITES.stairs, px, py, TILE, TILE);
+          if (t === T.StairsUp) ctx.drawImage(SPRITES.stairsUp, px, py, TILE, TILE);
           if (t === T.Shrine) ctx.drawImage(SPRITES.shrine, px, py, TILE, TILE);
           if (t === T.ShrineUsed) ctx.drawImage(SPRITES.shrineUsed, px, py, TILE, TILE);
         }
