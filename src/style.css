@@ -286,3 +286,12 @@ button.danger:hover:not(:disabled) { border-color: #c0392b; }
   #hud-bottom, #help { flex: none; }
   #gear { flex: 1 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 }
+/* Active shrine blessings */
+button.row.blessings {
+  display: block; width: 100%; margin-top: 4px; padding: 3px 0 0; border: 0; border-top: 1px solid var(--border);
+  background: none; color: #5fd3c4; font: inherit; font-size: 12px; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; min-height: 0;
+}
+#gear .blessing { display: flex; flex-direction: column; padding: 4px 6px; margin-bottom: 4px; border-left: 2px solid #5fd3c4; background: #15202a; font-size: 12px; }
+#gear .blessing b { color: #5fd3c4; font-weight: normal; }
+#gear .blessing small { color: #a8a0b4; }

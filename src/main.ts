@@ -2,6 +2,7 @@ import './style.css';
 import { Game, ATTRS } from './game';
 import { audio } from './audio';
 import { TILE, SPRITES, rebuildSprites } from './sprites';
+import { BLESSINGS } from './content';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
@@ -70,6 +71,18 @@ function bar(value: number, max: number, color: string, label: string) {
   return `<div class="bar"><div class="fill" style="width:${pct}%;background:${color}"></div><span>${label}</span></div>`;
 }
 
+function takenBlessings() {
+  return game.blessingIds.map((id) => BLESSINGS.find((b) => b.id === id)).filter((b) => !!b);
+}
+
+/** One compact line in the HUD; tapping it opens the hero sheet with the details. */
+function blessingRow() {
+  const list = takenBlessings();
+  if (!list.length) return '';
+  const names = list.map((b) => b.name.replace(/^Segen (der|des) /, '')).join(', ');
+  return `<button class="row blessings" id="hud-blessings" title="Aktive Segen anzeigen">✦ Segen: ${names}</button>`;
+}
+
 function renderHud() {
   const p = game.player;
   if (!p) return;
@@ -79,7 +92,8 @@ function renderHud() {
     ${bar(p.xp, game.xpNext, '#b7862f', `Stufe ${game.level} · EP ${p.xp} / ${game.xpNext}`)}
     <div class="row"><span>Angriff ${p.atk}</span><span>Rüstung ${p.def}</span><span>Kills ${game.kills}</span><span class="shards">◆ ${game.shards}</span></div>
     ${p.poison > 0 || p.burn > 0 ? `<div class="row status">${p.poison > 0 ? `<span class="poison">Vergiftet (${p.poison})</span>` : ''}${p.burn > 0 ? `<span class="burning">Brennt (${p.burn})</span>` : ''}</div>` : ''}
-    <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>`;
+    <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>
+    ${blessingRow()}`;
   renderGear();
 
   const ab = $('abilities');
@@ -165,6 +179,7 @@ function renderGear() {
     <h3 class="${free ? 'points' : ''}">Attribute${free ? ` · ${free} ${free === 1 ? 'Punkt' : 'Punkte'} frei` : ''}</h3>
     ${attrRows}
     ${free ? '' : '<div class="empty">Mit jedem Stufenaufstieg bekommst du 2 neue Punkte.</div>'}
+    ${takenBlessings().length ? `<h3>Segen · bis zum Ende des Laufs</h3>${takenBlessings().map((b) => `<div class="blessing"><b>✦ ${b.name}</b><small>${b.desc}</small></div>`).join('')}` : ''}
     <h3>Ausrüstung</h3>`;
   gear.querySelectorAll<HTMLButtonElement>('[data-attr]').forEach((b) => {
     b.onclick = () => game.raiseAttr(b.dataset.attr as (typeof ATTRS)[number]['id']);
@@ -452,6 +467,11 @@ $('btn-potion').onclick = () => game.drinkPotion();
 $('btn-wait').onclick = () => game.wait();
 $('btn-stairs').onclick = () => game.descend();
 $('btn-bag').onclick = () => document.body.classList.add('gear-open');
+$('stats').addEventListener('click', (e) => {
+  if (!(e.target as HTMLElement).closest('#hud-blessings')) return;
+  document.body.classList.add('gear-open');
+  requestAnimationFrame(() => document.querySelector('#gear .blessing')?.scrollIntoView({ block: 'center' }));
+});
 
 // ---------- audio ----------
 game.sfx = (name) => audio.play(name);

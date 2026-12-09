@@ -125,6 +125,8 @@ export class Game {
   trapsHidden = new Set<number>();
   trapsRevealed = new Set<number>();
   blessings: Blessings = { ...NO_BLESSINGS };
+  /** Ids of the blessings taken this run, in order (for display). */
+  blessingIds: string[] = [];
   /** Pending shrine choice (the UI shows a modal while set). */
   shrineChoice: BlessingDef[] | null = null;
   banner: { text: string; sub: string; color: string; age: number } | null = null;
@@ -205,6 +207,7 @@ export class Game {
     this.attrs = { str: 0, con: 0, dex: 0, wil: 0 };
     this.freePoints = 0;
     this.blessings = { ...NO_BLESSINGS };
+    this.blessingIds = [];
     this.shrineChoice = null;
     this.log = [];
     this.floaters = [];
@@ -747,6 +750,7 @@ export class Game {
     const b = choice[index];
     if (b) {
       b.apply(this.blessings);
+      this.blessingIds.push(b.id);
       this.map[this.idx(this.player.x, this.player.y)] = T.ShrineUsed;
       if (b.extra === 'potions') this.potions += 2;
       this.recalcStats();
@@ -1059,7 +1063,7 @@ export class Game {
       potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
       turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
       attrs: this.attrs, freePoints: this.freePoints,
-      trapsHidden: [...this.trapsHidden], trapsRevealed: [...this.trapsRevealed], blessings: this.blessings,
+      trapsHidden: [...this.trapsHidden], trapsRevealed: [...this.trapsRevealed], blessings: this.blessings, blessingIds: this.blessingIds,
       log: this.log.slice(-20),
     };
     try {
@@ -1093,7 +1097,7 @@ export class Game {
         shards: d.shards, baseAtk: d.baseAtk, baseDef: d.baseDef, baseMaxHp: d.baseMaxHp, log: d.log ?? [],
         attrs: d.attrs ?? { str: 0, con: 0, dex: 0, wil: 0 }, freePoints: d.freePoints ?? 0,
         trapsHidden: new Set(d.trapsHidden ?? []), trapsRevealed: new Set(d.trapsRevealed ?? []),
-        blessings: { ...NO_BLESSINGS, ...(d.blessings ?? {}) }, shrineChoice: null,
+        blessings: { ...NO_BLESSINGS, ...(d.blessings ?? {}) }, blessingIds: d.blessingIds ?? [], shrineChoice: null,
       });
       this.floaters = [];
       this.flashes = [];
