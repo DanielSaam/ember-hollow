@@ -199,7 +199,7 @@ function fromArt(rows: string[]): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = PX;
   c.height = PX;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   rows.forEach((row, y) => {
     [...row].forEach((ch, x) => {
       const col = PALETTE[ch];
@@ -216,7 +216,7 @@ function makeFloor(seed: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = PX;
   c.height = PX;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = '#302a39';
   ctx.fillRect(0, 0, PX, PX);
   let s = seed * 9301 + 49297;
@@ -231,9 +231,16 @@ function makeFloor(seed: number): HTMLCanvasElement {
   return c;
 }
 
+// Sprite canvases use willReadFrequently so the browser keeps them in CPU memory:
+// Android drops GPU canvas memory when an app goes to the background, which used
+// to leave every sprite blank (a black map) after resuming.
 export const SPRITES: Record<string, HTMLCanvasElement> = {};
-for (const [k, v] of Object.entries(ART)) SPRITES[k] = fromArt(v);
-export const FLOORS = [0, 1, 2, 3].map(makeFloor);
+export const FLOORS: HTMLCanvasElement[] = [];
+function buildBaseSprites() {
+  for (const [k, v] of Object.entries(ART)) SPRITES[k] = fromArt(v);
+  FLOORS.splice(0, FLOORS.length, ...[0, 1, 2, 3].map(makeFloor));
+  SPRITES.helm = fromArt(HELM_ICON);
+}
 
 // ---------- paper-doll player ----------
 // The player sprite is composed from layers so worn equipment is visible.
@@ -319,7 +326,7 @@ export function composePlayer(look: PlayerLook): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = PX;
   c.height = PX;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   grid.forEach((row, y) =>
     row.forEach((col, x) => {
       if (!col) return;
@@ -332,7 +339,15 @@ export function composePlayer(look: PlayerLook): HTMLCanvasElement {
 }
 
 // Floor sprite for helmets.
-SPRITES.helm = fromArt(['........', '........', '..bbbb..', '.bBbbBb.', '.bbbbbb.', '.b....b.', '.b....b.', '........']);
+const HELM_ICON = ['........', '........', '..bbbb..', '.bBbbBb.', '.bbbbbb.', '.b....b.', '.b....b.', '........'];
+buildBaseSprites();
+
+/** Throw away and redraw every cached sprite (after the page was in the background). */
+export function rebuildSprites() {
+  buildBaseSprites();
+  lookCache.clear();
+  for (const k of Object.keys(tileCache)) delete tileCache[k];
+}
 
 // ---------- biome tiles ----------
 interface BiomePalette {
@@ -352,7 +367,7 @@ function makeTile(base: string, specks: [string, string], seed: number, count = 
   const c = document.createElement('canvas');
   c.width = PX;
   c.height = PX;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, PX, PX);
   let s = seed * 9301 + 49297;
@@ -371,7 +386,7 @@ function recolor(rows: string[], map: Record<string, string>) {
   const c = document.createElement('canvas');
   c.width = PX;
   c.height = PX;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   rows.forEach((row, y) =>
     [...row].forEach((ch, x) => {
       const col = map[ch] ?? PALETTE[ch];

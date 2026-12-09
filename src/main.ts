@@ -1,7 +1,7 @@
 import './style.css';
 import { Game, ATTRS } from './game';
 import { audio } from './audio';
-import { TILE, SPRITES } from './sprites';
+import { TILE, SPRITES, rebuildSprites } from './sprites';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
@@ -551,6 +551,23 @@ resize();
 // Resume a saved run straight away if there is one? Show the title with a "continue" button instead.
 renderOverlay();
 window.addEventListener('pagehide', () => game.saveRun());
+
+// Android may discard canvas memory while the app is in the background. When we come
+// back, redraw all sprites and re-create the view canvases so the map is not black.
+function restoreGraphics() {
+  rebuildSprites();
+  resize();
+  miniClock = 1;
+  applyMinimap();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') restoreGraphics();
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) restoreGraphics();
+});
+canvas.addEventListener('contextrestored', restoreGraphics);
+minimap.addEventListener('contextrestored', restoreGraphics);
 
 // Offline support and installability (only in the production build).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
