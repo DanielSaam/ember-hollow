@@ -355,7 +355,7 @@ export class Game {
       const spot = randomSpot(3);
       if (spot) this.potionsOnFloor.add(this.idx(spot[0], spot[1]));
     }
-    const itemCount = ROT.RNG.getUniformInt(2, 3);
+    const itemCount = ROT.RNG.getUniformInt(1, 2);
     for (let i = 0; i < itemCount; i++) {
       const spot = randomSpot(3);
       if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth, 0, rank(this.meta, 'luck')));
@@ -381,21 +381,22 @@ export class Game {
   private spawn(def: MonsterDef, x: number, y: number, canBeElite: boolean) {
     // Bosses are balanced for their own depth and only grow when met again deeper down.
     const lvl = def.baseDepth ? Math.max(0, this.depth - def.baseDepth) : this.depth - 1;
-    const hpScale = 1 + 0.28 * lvl;
-    const atkScale = 1 + 0.14 * lvl;
+    const hpScale = (1 + 0.32 * lvl) * (def.baseDepth ? 1.3 : 1);
+    const atkScale = 1 + 0.2 * lvl;
     const m: Actor = {
       name: def.name, sprite: def.sprite, x, y,
       hp: Math.round(def.hp * hpScale), maxHp: Math.round(def.hp * hpScale),
-      atk: Math.round(def.atk * atkScale), def: def.def + Math.floor(lvl / 3),
+      atk: Math.round(def.atk * atkScale), def: def.def + Math.floor(lvl / 2),
       xp: Math.round(def.xp * (1 + 0.2 * lvl)), isPlayer: false, ai: def.ai, range: def.range ?? 1, awake: false,
       burn: 0, poison: 0, stun: 0, crit: 8, leech: 0, ignite: 0,
       traits: [...(def.traits ?? [])], summon: def.summon, cd: 0, summons: 0, boss: !!def.baseDepth,
     };
-    if (canBeElite && ROT.RNG.getUniform() < Math.min(0.35, 0.04 + 0.02 * this.depth)) {
+    if (canBeElite && ROT.RNG.getUniform() < Math.min(0.4, 0.05 + 0.025 * this.depth)) {
       const e = ROT.RNG.getItem(ELITES)!;
       m.name = `${def.name} ${e.suffix}`;
       m.elite = e.color;
-      m.hp = m.maxHp = Math.round(m.hp * 1.6);
+      m.hp = m.maxHp = Math.round(m.hp * 1.8);
+      m.atk = Math.round(m.atk * 1.15);
       m.xp = Math.round(m.xp * 2.5);
       if (e.id === 'wut') m.atk = Math.round(m.atk * 1.5);
       if (e.id === 'stein') {
@@ -847,7 +848,7 @@ export class Game {
       saveMeta(this.meta);
     }
     this.newLevel();
-    const bonus = this.gainShards(this.depth * 2);
+    const bonus = this.gainShards(this.depth);
     this.saveRun();
     this.msg(`Du erreichst Tiefe ${this.depth}. (+${bonus} ◆)`, '#f6d55c');
     this.onChange();
@@ -961,7 +962,10 @@ export class Game {
       return;
     }
     if (a.isPlayer && this.abilityActive) mult *= this.willMult();
-    let dmg = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)) - d.def);
+    // Armour subtracts, but at least a quarter of the hit always gets through,
+    // so stacking armour on every slot can't make you untouchable.
+    const raw = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)));
+    let dmg = Math.max(1, Math.ceil(raw * 0.25), raw - d.def);
     const crit = ROT.RNG.getUniform() * 100 < a.crit;
     if (crit) dmg = Math.round(dmg * 1.5);
     d.hp -= dmg;
@@ -993,8 +997,8 @@ export class Game {
     this.sfx('kill');
     this.bones.add(this.idx(d.x, d.y));
     this.kills++;
-    const shards = this.gainShards(Math.max(1, Math.round(d.xp / 3)) + (d.boss ? 15 : d.elite ? 4 : 0));
-    this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP, +${shards} ◆)`, '#e6b35c');
+    const shards = this.gainShards(Math.max(d.xp >= 4 ? 1 : 0, Math.round(d.xp / 6)) + (d.boss ? 10 : d.elite ? 2 : 0));
+    this.msg(`${d.name} zerfällt zu Asche. (+${d.xp} EP${shards ? `, +${shards} ◆` : ''})`, '#e6b35c');
     this.gainXp(d.xp);
     this.dropLoot(d);
     if (d.boss) this.banner = { text: `${d.name} besiegt`, sub: 'Die Treppe ist frei.', color: '#f6d55c', age: 0 };
@@ -1023,7 +1027,7 @@ export class Game {
 
   private dropLoot(d: Actor) {
     const boss = !!d.boss;
-    const chance = boss ? 1 : d.elite ? 0.75 : d.sprite === 'brute' || d.sprite === 'slag' ? 0.4 : 0.22;
+    const chance = boss ? 1 : d.elite ? 0.6 : d.sprite === 'brute' || d.sprite === 'slag' ? 0.25 : 0.12;
     if (ROT.RNG.getUniform() < chance) {
       const spot = this.dropSpot(d.x, d.y);
       if (spot) {

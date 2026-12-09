@@ -132,8 +132,8 @@ const r = (a: number, b: number) => ROT.RNG.getUniformInt(Math.round(a), Math.ro
 
 const AFFIXES: AffixDef[] = [
   { stat: 'atk', suffix: 'der Wut', roll: (d) => r(1 + d / 3, 2 + d / 2), slots: ['weapon', 'amulet', 'gloves', 'ring'] },
-  { stat: 'def', suffix: 'des Steins', roll: (d) => r(1, 1 + d / 3), slots: ['armor', 'helm', 'amulet', 'gloves', 'boots', 'ring'] },
-  { stat: 'hp', suffix: 'des Bären', roll: (d) => r(4 + 2 * d, 8 + 4 * d), slots: ['armor', 'helm', 'amulet', 'weapon', 'boots', 'gloves', 'ring'] },
+  { stat: 'def', suffix: 'des Steins', roll: (d) => r(1, 1 + d / 4), slots: ['armor', 'helm', 'amulet', 'gloves', 'boots', 'ring'] },
+  { stat: 'hp', suffix: 'des Bären', roll: (d) => r(3 + d, 5 + 2 * d), slots: ['armor', 'helm', 'amulet', 'weapon', 'boots', 'gloves', 'ring'] },
   { stat: 'crit', suffix: 'der Präzision', roll: (d) => r(3, 6 + d), slots: ['weapon', 'helm', 'amulet', 'gloves', 'ring'] },
   { stat: 'leech', suffix: 'des Vampirs', roll: (d) => r(4, 8 + d), slots: ['weapon', 'amulet', 'ring', 'gloves'] },
   { stat: 'burn', suffix: 'der Glut', roll: (d) => r(10, 15 + 3 * d), slots: ['weapon', 'amulet', 'armor', 'gloves', 'ring'] },

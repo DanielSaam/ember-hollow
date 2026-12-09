@@ -19,12 +19,12 @@ export interface UpgradeDef {
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'hp', name: 'Zähigkeit', desc: '+6 max. LP pro Rang', costs: [10, 20, 35, 55, 80] },
-  { id: 'atk', name: 'Kraft', desc: '+1 Angriff pro Rang', costs: [15, 30, 50, 75, 110] },
-  { id: 'def', name: 'Panzerung', desc: '+1 Rüstung pro Rang', costs: [25, 60, 110] },
-  { id: 'potion', name: 'Vorrat', desc: '+1 Heiltrank zu Beginn pro Rang', costs: [15, 35, 70] },
-  { id: 'luck', name: 'Glück', desc: 'Seltene und epische Beute wird häufiger', costs: [20, 45, 90] },
-  { id: 'greed', name: 'Glutsammler', desc: '+20 % Glutsplitter pro Rang', costs: [20, 50, 100] },
+  { id: 'hp', name: 'Zähigkeit', desc: '+6 max. LP pro Rang', costs: [25, 50, 90, 140, 200] },
+  { id: 'atk', name: 'Kraft', desc: '+1 Angriff pro Rang', costs: [30, 60, 100, 150, 220] },
+  { id: 'def', name: 'Panzerung', desc: '+1 Rüstung pro Rang', costs: [50, 120, 220] },
+  { id: 'potion', name: 'Vorrat', desc: '+1 Heiltrank zu Beginn pro Rang', costs: [30, 70, 140] },
+  { id: 'luck', name: 'Glück', desc: 'Seltene und epische Beute wird häufiger', costs: [40, 90, 180] },
+  { id: 'greed', name: 'Glutsammler', desc: '+20 % Glutsplitter pro Rang', costs: [40, 100, 200] },
 ];
 
 export interface ClassDef {
@@ -46,12 +46,12 @@ export const CLASSES: ClassDef[] = [
     abilities: 'Ansturm · Flammenwirbel · Glutbolzen · Zweiter Atem',
   },
   {
-    id: 'funkenweber', name: 'Funkenweber', sprite: 'mage', cost: 60, hp: 30, atk: 3, def: 0,
+    id: 'funkenweber', name: 'Funkenweber', sprite: 'mage', cost: 150, hp: 30, atk: 3, def: 0,
     desc: 'Zerbrechlicher Fernkämpfer. Schießt alle zwei Runden Glutbolzen und teleportiert sich aus Gefahr.',
     abilities: 'Glutbolzen · Feuerring · Blinzeln · Zweiter Atem',
   },
   {
-    id: 'aschenwaechter', name: 'Aschenwächter', sprite: 'tank', cost: 100, hp: 55, atk: 3, def: 2,
+    id: 'aschenwaechter', name: 'Aschenwächter', sprite: 'tank', cost: 300, hp: 55, atk: 3, def: 2,
     desc: 'Schwer gepanzert. Betäubt Gegner mit dem Schild und hält viel aus.',
     abilities: 'Schildstoß · Erdstampfer · Ansturm · Bollwerk',
   },
@@ -80,6 +80,12 @@ export function loadMeta(): Meta {
     // ignore corrupt or unavailable storage
   }
   return base;
+}
+
+/** Wipe all permanent progress (camp upgrades, classes, shards, records). */
+export function resetMeta(m: Meta) {
+  Object.assign(m, defaults());
+  saveMeta(m);
 }
 
 export function saveMeta(m: Meta) {

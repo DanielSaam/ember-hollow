@@ -3,7 +3,7 @@ import { Game, ATTRS } from './game';
 import { audio } from './audio';
 import { TILE, SPRITES, rebuildSprites } from './sprites';
 import { BLESSINGS } from './content';
-import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass } from './meta';
+import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass, resetMeta } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -353,6 +353,7 @@ function renderCamp() {
       <div class="cards">${classes}</div>
       <h3>Verbesserungen</h3>
       <div class="upgrades">${upgrades}</div>
+      <button id="camp-reset" class="danger reset">Fortschritt zurücksetzen</button>
       <div class="camp-foot">
         <button id="camp-back">Zurück</button>
         <button id="camp-start" class="primary">${game.hasSavedRun() ? 'Lauf fortsetzen' : `Lauf starten als ${selectedClassName()}`}</button>
@@ -375,6 +376,19 @@ function renderCamp() {
     };
   });
   $('camp-back').onclick = closeCamp;
+  // Two taps: the first arms the button, the second wipes all camp progress.
+  const reset = $('camp-reset');
+  reset.onclick = () => {
+    if (!reset.classList.contains('armed')) {
+      reset.classList.add('armed');
+      reset.textContent = 'Wirklich alles löschen? Nochmal tippen';
+      return;
+    }
+    game.clearSavedRun();
+    resetMeta(game.meta);
+    renderOverlay();
+    renderCamp();
+  };
   $('camp-start').onclick = () => {
     camp.classList.add('hidden');
     if (!(game.hasSavedRun() && game.loadRun())) game.newRun();

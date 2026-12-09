@@ -295,3 +295,4 @@ button.row.blessings {
 #gear .blessing { display: flex; flex-direction: column; padding: 4px 6px; margin-bottom: 4px; border-left: 2px solid #5fd3c4; background: #15202a; font-size: 12px; }
 #gear .blessing b { color: #5fd3c4; font-weight: normal; }
 #gear .blessing small { color: #a8a0b4; }
+#camp .reset { display: block; margin: 14px auto 0; font-size: 12px; opacity: 0.8; }
