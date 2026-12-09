@@ -3,7 +3,7 @@ import { SPRITES, TILE, composePlayer, biomeTiles } from './sprites';
 import { MONSTERS, BIOMES, ELITES, BLESSINGS, NO_BLESSINGS, biomeFor, isBossDepth, type MonsterDef, type Trait, type Blessings, type BlessingDef } from './content';
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import type { Sfx } from './audio';
-import { randomItem, starterWeapon, sumStats, baseOf, RARITY, type Item, type Slot } from './loot';
+import { randomItem, starterWeapon, sumStats, baseOf, itemScore, emptyEquipment, RARITY, type Item, type EquipSlot } from './loot';
 
 export const MAP_W = 60;
 export const MAP_H = 40;
@@ -94,9 +94,13 @@ export class Game {
   bones = new Set<number>();
   potionsOnFloor = new Set<number>();
   itemsOnFloor = new Map<number, Item>();
-  equipment: Record<Slot, Item | null> = { weapon: null, armor: null, helm: null, amulet: null };
+  equipment: Record<EquipSlot, Item | null> = emptyEquipment();
+  /** Extra stats only items give. */
+  dodge = 0;
+  regen = 0;
+  thorns = 0;
   bag: Item[] = [];
-  readonly bagSize = 8;
+  readonly bagSize = 10;
   baseAtk = 4;
   baseDef = 1;
   baseMaxHp = 40;
@@ -194,7 +198,7 @@ export class Game {
     this.baseDef = cls.def + up('def');
     this.baseMaxHp = cls.hp + 6 * up('hp');
     this.player.hp = this.player.maxHp = this.baseMaxHp;
-    this.equipment = { weapon: starterWeapon(), armor: null, helm: null, amulet: null };
+    this.equipment = { ...emptyEquipment(), weapon: starterWeapon() };
     this.bag = [];
     this.recalcStats();
     this.depth = 1;
@@ -351,7 +355,7 @@ export class Game {
       const spot = randomSpot(3);
       if (spot) this.potionsOnFloor.add(this.idx(spot[0], spot[1]));
     }
-    const itemCount = ROT.RNG.getUniformInt(1, 2);
+    const itemCount = ROT.RNG.getUniformInt(2, 3);
     for (let i = 0; i < itemCount; i++) {
       const spot = randomSpot(3);
       if (spot) this.itemsOnFloor.set(this.idx(spot[0], spot[1]), randomItem(this.depth, 0, rank(this.meta, 'luck')));
@@ -862,9 +866,10 @@ export class Game {
     if (item) {
       this.travel = null;
       this.sfx('pickup');
-      if (!this.equipment[item.slot]) {
+      const target = this.slotFor(item);
+      if (!this.equipment[target]) {
         this.itemsOnFloor.delete(i);
-        this.equipment[item.slot] = item;
+        this.equipment[target] = item;
         this.recalcStats();
         this.msg(`Du legst ${item.name} an.`, RARITY[item.rarity].color);
       } else if (this.bag.length < this.bagSize) {
@@ -892,13 +897,23 @@ export class Game {
     return null;
   }
 
+  /** Which equipment slot an item goes into: a free ring slot, else the weaker ring. */
+  slotFor(item: Item): EquipSlot {
+    if (item.slot !== 'ring') return item.slot;
+    const { ring1, ring2 } = this.equipment;
+    if (!ring1) return 'ring1';
+    if (!ring2) return 'ring2';
+    return itemScore(ring2) < itemScore(ring1) ? 'ring2' : 'ring1';
+  }
+
   /** Equip an item from the bag, swapping the currently worn one into the bag. Costs no turn. */
   equip(bagIndex: number) {
     if (this.state !== 'playing') return;
     const item = this.bag[bagIndex];
     if (!item) return;
-    const old = this.equipment[item.slot];
-    this.equipment[item.slot] = item;
+    const target = this.slotFor(item);
+    const old = this.equipment[target];
+    this.equipment[target] = item;
     this.bag.splice(bagIndex, 1);
     if (old) this.bag.splice(bagIndex, 0, old);
     this.recalcStats();
@@ -930,6 +945,9 @@ export class Game {
     p.crit = 10 + 2 * at.dex + g.crit + bl.crit;
     p.leech = g.leech + bl.leech;
     p.ignite = g.burn + bl.ignite;
+    this.dodge = Math.min(40, g.dodge);
+    this.regen = g.regen;
+    this.thorns = g.thorns;
     // Keep the same fraction of health so gear swaps can't be used to heal.
     if (oldMax > 0 && oldMax !== p.maxHp) p.hp = Math.max(1, Math.round((p.hp * p.maxHp) / oldMax));
     p.hp = Math.min(p.hp, p.maxHp);
@@ -937,6 +955,11 @@ export class Game {
 
   // ---------- combat ----------
   private attack(a: Actor, d: Actor, mult = 1) {
+    if (d.isPlayer && this.dodge > 0 && ROT.RNG.getUniform() * 100 < this.dodge) {
+      this.floater(d.x, d.y, 'Ausgewichen', '#9fd8ff');
+      this.msg(`Du weichst ${a.name} aus.`, '#9fd8ff');
+      return;
+    }
     if (a.isPlayer && this.abilityActive) mult *= this.willMult();
     let dmg = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)) - d.def);
     const crit = ROT.RNG.getUniform() * 100 < a.crit;
@@ -1000,7 +1023,7 @@ export class Game {
 
   private dropLoot(d: Actor) {
     const boss = !!d.boss;
-    const chance = boss ? 1 : d.elite ? 0.75 : d.sprite === 'brute' || d.sprite === 'slag' ? 0.35 : 0.18;
+    const chance = boss ? 1 : d.elite ? 0.75 : d.sprite === 'brute' || d.sprite === 'slag' ? 0.4 : 0.22;
     if (ROT.RNG.getUniform() < chance) {
       const spot = this.dropSpot(d.x, d.y);
       if (spot) {
@@ -1088,7 +1111,7 @@ export class Game {
       const fix = (a: Actor) => Object.assign({ poison: 0, traits: [], cd: 0, summons: 0, stun: 0 }, a);
       this.monsters = d.monsters.map(fix);
       this.player = fix(d.player);
-      this.equipment = d.equipment;
+      this.equipment = { ...emptyEquipment(), ...d.equipment };
       this.bag = d.bag;
       this.abilities = this.makeAbilities(this.classDef.id);
       this.abilities.forEach((a, i) => (a.remaining = d.cooldowns[i] ?? 0));
@@ -1104,6 +1127,7 @@ export class Game {
       this.travel = null;
       this.abandoned = false;
       this.state = 'playing';
+      this.recalcStats();
       this.computeFov();
       this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
       this.msg('Lauf fortgesetzt.', '#f6d55c');
@@ -1184,6 +1208,9 @@ export class Game {
   private playerStatus() {
     const p = this.player;
     if (this.state !== 'playing') return;
+    if (this.regen > 0 && this.turn % 3 === 0 && p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + this.regen);
+    }
     if (p.burn > 0) {
       p.burn--;
       this.damagePlayer(2 + Math.floor(this.depth / 3), 'Feuer', '#ff8a4a');
@@ -1283,6 +1310,11 @@ export class Game {
     if (d === 1) {
       this.attack(m, p);
       this.applyOnHit(m);
+      if (this.thorns > 0 && this.state === 'playing' && m.hp > 0) {
+        m.hp -= this.thorns;
+        this.floater(m.x, m.y, `${this.thorns}`, '#9fd86a');
+        if (m.hp <= 0) this.kill(m, 'Dornen');
+      }
       return;
     }
     const fireOk = m.traits.includes('fireImmune');
@@ -1365,6 +1397,8 @@ export class Game {
       armorRarity: e.armor?.rarity,
       helm: baseOf(e.helm),
       amulet: baseOf(e.amulet),
+      gloves: baseOf(e.gloves),
+      boots: baseOf(e.boots),
       amuletRarity: e.amulet?.rarity,
     });
   }

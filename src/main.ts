@@ -173,6 +173,7 @@ function renderGear() {
         <span>Krit</span><b>${p.crit} %</b>
         <span>Lebensraub</span><b>${p.leech} %</b>
         <span>Entzündung</span><b>${p.ignite} %</b>
+        ${game.dodge ? `<span>Ausweichen</span><b>${game.dodge} %</b>` : ""}${game.regen ? `<span>Regeneration</span><b>${game.regen} / 3 Züge</b>` : ""}${game.thorns ? `<span>Dornen</span><b>${game.thorns}</b>` : ""}
         <span>Fähigkeiten</span><b>+${Math.round((game.willMult() - 1) * 100)} %</b>
       </div>
     </div>
@@ -208,7 +209,7 @@ function renderGear() {
   game.bag.forEach((it, i) => {
     const row = document.createElement('div');
     row.className = 'bagrow';
-    const diff = diffStats(it, game.equipment[it.slot]);
+    const diff = diffStats(it, game.equipment[game.slotFor(it)]);
     const diffText = formatStats(diff, true).join('\n') || 'keine Änderung';
     const equip = document.createElement('button');
     equip.className = 'bagitem';

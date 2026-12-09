@@ -51,5 +51,5 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 - [x] Charakterbildschirm mit Attributpunkten (Stärke, Ausdauer, Geschick, Wille)
 - [x] 4 Biome (Aschenkeller, Moorgrotten, Glutschmiede, Die Leere) mit Bossen, 16 Gegnertypen mit eigenen Mechaniken, Elite-Gegner, Giftsumpf, Lava, Fallen und Schreine mit Segen
 - [ ] Talentbäume
-- [x] Ausrüstung und Loot mit zufälligen Affixen, Inventar (Waffe, Rüstung, Amulett; 4 Seltenheiten)
+- [x] Ausrüstung und Loot: 8 Slots (Waffe, Helm, Rüstung, Handschuhe, Stiefel, Amulett, 2 Ringe), 50 Grundgegenstände, 9 Affixe (u. a. Ausweichen, Regeneration, Dornen), 4 Seltenheiten
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter

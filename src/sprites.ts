@@ -240,6 +240,9 @@ function buildBaseSprites() {
   for (const [k, v] of Object.entries(ART)) SPRITES[k] = fromArt(v);
   FLOORS.splice(0, FLOORS.length, ...[0, 1, 2, 3].map(makeFloor));
   SPRITES.helm = fromArt(HELM_ICON);
+  SPRITES.gloves = fromArt(['........', '.n.n....', '.nnnn.n.', '.nnnnnn.', '.nnnnn..', '..nnn...', '..NNN...', '........']);
+  SPRITES.boots = fromArt(['........', '..NN....', '..NN....', '..NN....', '..NNNN..', '.NNNNNN.', '.kkkkkk.', '........']);
+  SPRITES.ring = fromArt(['........', '...cc...', '..yccy..', '.y....y.', '.y....y.', '.y....y.', '..yyyy..', '........']);
 }
 
 // ---------- paper-doll player ----------
@@ -254,6 +257,8 @@ export interface PlayerLook {
   weapon?: string;
   amulet?: string;
   amuletRarity?: number;
+  gloves?: string;
+  boots?: string;
 }
 
 const RARITY_TRIM = ['', '#5dade2', '#f6d55c', '#c084fc'];
@@ -271,6 +276,10 @@ const ARMOR_LAYERS: Record<string, { rows: string[]; A: string; B: string }> = {
   Kettenhemd: { rows: ['.RABABR.', '..BABA..', '..ABAB..'], A: '#9aa4b0', B: '#5f6875' },
   Schuppenpanzer: { rows: ['.RAAAAR.', '..BABA..', '..ABAB..'], A: '#3f8f7a', B: '#24584b' },
   Glutplatte: { rows: ['.RAAAAR.', '..AyyA..', '..ABBA..'], A: '#7a2a22', B: '#3a1414' },
+  Gambeson: { rows: ['.RAAAAR.', '..ABAA..', '..AABA..'], A: '#b8a27a', B: '#8a7655' },
+  Moorgewand: { rows: ['.RAAAAR.', '..ABBA..', '.AAAAAA.'], A: '#3f6b3a', B: '#24401f' },
+  Knochenharnisch: { rows: ['.RABABR.', '..AAAA..', '..BAAB..'], A: '#ece6d6', B: '#8a8296' },
+  Leerenpanzer: { rows: ['.RAAAAR.', '..AppA..', '..ABBA..'], A: '#5b3a8a', B: '#2a1a40' },
 };
 
 const HELM_LAYERS: Record<string, string[]> = {
@@ -278,6 +287,9 @@ const HELM_LAYERS: Record<string, string[]> = {
   Eisenhelm: ['..bbbb..', '.bBbbBb.', '.b....b.'],
   Hörnerhelm: ['w.bbbb.w', 'wbBbbBbw', '.b....b.'],
   Glutkrone: ['.y.yy.y.', '.yoyyoy.'],
+  Kapuze: ['..gggg..', '.gGGGGg.', '.g....g.'],
+  Schädelmaske: ['..wwww..', '.wwwwww.', '.wkwwkw.'],
+  Leerenhaube: ['..pppp..', '.pPppPp.', '.p....p.'],
 };
 const MAGE_HAT = ['...CC...', '.CCCCCC.'];
 
@@ -286,9 +298,28 @@ const WEAPON_LAYERS: Record<string, string[]> = {
   Glutsäbel: ['........', '......y.', '.......o', '.......o', '......bb', '.......n'],
   Streitkolben: ['......BB', '......BB', '.......n', '.......n', '.......n', '.......n'],
   Aschenklinge: ['.......r', '......kr', '......kr', '......kr', '.....bbb', '.......n'],
+  Dolch: ['........', '........', '........', '.......w', '......bb', '.......n'],
+  Handbeil: ['........', '......bb', '......bn', '.......n', '.......n', '.......n'],
+  Speer: ['.......b', '.......w', '.......n', '.......n', '.......n', '.......n'],
+  Kriegshammer: ['.....BBB', '.....BbB', '.......n', '.......n', '.......n', '.......n'],
+  Moorsense: ['....eeen', '.......n', '.......n', '.......n', '.......n', '.......n'],
+  Glutzweihänder: ['......yo', '......oo', '......oo', '......oo', '.....bbb', '.......n'],
+  Leerenklinge: ['.......p', '......Pp', '......Pp', '......Pp', '.....bbb', '.......n'],
 };
 
-const AMULET_COLORS: Record<string, string> = { Knochenamulett: '#ece6d6', Glutanhänger: '#e67e22' };
+const GLOVE_COLORS: Record<string, string> = {
+  Lederhandschuhe: '#8e5a3c', Fingerlinge: '#b8a27a', Kettenhandschuhe: '#9aa4b0',
+  Panzerfäuste: '#3d4a5c', Glutgriffe: '#e67e22', Leerengriffe: '#8e44ad',
+};
+const BOOT_COLORS: Record<string, { c: string; tall: boolean }> = {
+  Sandalen: { c: '#8e5a3c', tall: false }, Lederstiefel: { c: '#5a3825', tall: true },
+  Wanderstiefel: { c: '#6b4a2f', tall: true }, Eisenstiefel: { c: '#9aa4b0', tall: true },
+  Schattenschritte: { c: '#2a2236', tall: false }, Glutsohlen: { c: '#e67e22', tall: true },
+};
+
+const AMULET_COLORS: Record<string, string> = {
+  Knochenamulett: '#ece6d6', Glutanhänger: '#e67e22', Moortalisman: '#5fae4e', Schädelkette: '#ece6d6', Leerenauge: '#8e44ad',
+};
 
 const lookCache = new Map<string, HTMLCanvasElement>();
 
@@ -315,6 +346,12 @@ export function composePlayer(look: PlayerLook): HTMLCanvasElement {
     const trim = RARITY_TRIM[look.armorRarity ?? 0] || armor.A;
     put(armor.rows, { A: armor.A, B: armor.B, R: trim }, 4);
   }
+  if (look.boots && BOOT_COLORS[look.boots]) {
+    const b = BOOT_COLORS[look.boots];
+    grid[7][2] = grid[7][5] = b.c;
+    if (b.tall) grid[6][2] = grid[6][5] = b.c;
+  }
+  if (look.gloves && GLOVE_COLORS[look.gloves]) grid[5][0] = grid[5][7] = GLOVE_COLORS[look.gloves];
   if (look.helm && HELM_LAYERS[look.helm]) put(HELM_LAYERS[look.helm]);
   else if (look.classId === 'funkenweber') put(MAGE_HAT);
   if (look.weapon && WEAPON_LAYERS[look.weapon]) put(WEAPON_LAYERS[look.weapon]);
