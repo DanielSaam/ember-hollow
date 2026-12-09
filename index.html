@@ -33,7 +33,7 @@
           <section id="stats"></section>
           <section id="abilities"></section>
           <section id="actions">
-            <button id="btn-potion" title="Heiltrank trinken [5]"></button>
+            <button id="btn-potion" title="Heiltrank trinken [H]"></button>
             <button id="btn-wait" title="Eine Runde warten [Leertaste]">Warten</button>
             <button id="btn-stairs" title="Treppe hinabsteigen [Enter]">Hinabsteigen</button>
             <button id="btn-bag" title="Held und Rucksack öffnen">Held</button>
@@ -44,7 +44,7 @@
             <summary>Steuerung</summary>
             <p>Bewegen/Angreifen: Pfeiltasten, WASD oder Numpad. Diagonal: Q, E, Z, C oder Numpad.</p>
             <p>Karte: M oder antippen zum Vergrößern</p>
-            <p>Fähigkeiten: 1–4 · Heiltrank: 5 · Warten: Leertaste · Treppe: Enter</p>
+            <p>Fähigkeiten: 1–5 · Heiltrank: H · Talente: T · Warten: Leertaste · Treppe: Enter</p>
             <p>Maus/Touch: Auf ein Feld tippen, um einen Schritt dorthin zu gehen oder anzugreifen.</p>
             <p>Loot: Drüberlaufen hebt Gegenstände auf. Im Rucksack antippen zum Anlegen, × zum Wegwerfen.</p>
           </details>
@@ -53,6 +53,7 @@
       <ol id="log"></ol>
     </main>
     <div id="camp" class="hidden" role="dialog" aria-label="Lager"></div>
+    <div id="talents" class="hidden" role="dialog" aria-label="Talente"></div>
     <div id="shrine" class="hidden" role="dialog" aria-label="Schrein"></div>
     <div id="menu" class="hidden" role="dialog" aria-label="Menü"><div class="menu-box" id="menu-box"></div></div>
     <script type="module" src="/src/main.ts"></script>

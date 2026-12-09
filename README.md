@@ -17,8 +17,9 @@ Danach startet das Spiel im Vollbild und funktioniert auch offline.
 | --- | --- |
 | Bewegen / Angreifen | Pfeiltasten, WASD, Numpad |
 | Diagonal | Q, E, Z (oder Y), C, Numpad 7/9/1/3 |
-| Fähigkeiten | 1 Ansturm · 2 Flammenwirbel · 3 Glutbolzen · 4 Zweiter Atem |
-| Heiltrank | 5 |
+| Fähigkeiten | 1–5 (frei belegbare Leiste) |
+| Talente | T oder „Talente“ im Heldenbogen |
+| Heiltrank | H |
 | Warten | Leertaste |
 | Treppe hinab | Enter |
 | Maus / Touch | Feld antippen: automatisch hinlaufen (stoppt bei Gegnern, Schaden oder Loot) oder angreifen |
@@ -50,6 +51,6 @@ Jeder Push auf `main` baut das Spiel per GitHub Action und veröffentlicht es au
 - [x] Sichtbare Ausrüstung an der Spielfigur (Waffe, Helm, Rüstung, Amulett), Helm-Slot
 - [x] Charakterbildschirm mit Attributpunkten (Stärke, Ausdauer, Geschick, Wille)
 - [x] 4 Biome (Aschenkeller, Moorgrotten, Glutschmiede, Die Leere) mit Bossen, 16 Gegnertypen mit eigenen Mechaniken, Elite-Gegner, Giftsumpf, Lava, Fallen und Schreine mit Segen
-- [ ] Talentbäume
+- [x] Talentbäume: 3 Bäume pro Klasse mit aktiven und passiven Talenten (je bis Rang 5), frei belegbare Leiste mit 5 Plätzen
 - [x] Ausrüstung und Loot: 8 Slots (Waffe, Helm, Rüstung, Handschuhe, Stiefel, Amulett, 2 Ringe), 50 Grundgegenstände, 9 Affixe (u. a. Ausweichen, Regeneration, Dornen), 4 Seltenheiten
 - [x] Meta-Progression: Glutsplitter, Lager mit 6 dauerhaften Verbesserungen, freischaltbare Klassen Funkenweber und Aschenwächter

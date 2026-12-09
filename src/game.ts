@@ -3,6 +3,7 @@ import { SPRITES, TILE, composePlayer, biomeTiles } from './sprites';
 import { MONSTERS, BIOMES, ELITES, BLESSINGS, NO_BLESSINGS, biomeFor, isBossDepth, type MonsterDef, type Trait, type Blessings, type BlessingDef } from './content';
 import { loadMeta, saveMeta, rank, CLASSES, type Meta, type ClassDef } from './meta';
 import type { Sfx } from './audio';
+import { TALENTS, TREES, CLASS_TREES, CLASS_STARTERS, TIER_LEVEL, ACTIVE_SLOTS, TALENT_POINTS_START, TALENT_POINTS_PER_LEVEL, TV, cooldownFor } from './talents';
 import { randomItem, starterWeapon, sumStats, baseOf, itemScore, emptyEquipment, RARITY, type Item, type EquipSlot } from './loot';
 
 export const MAP_W = 60;
@@ -51,6 +52,7 @@ export interface Actor {
 
 export interface Ability {
   key: string;
+  id: string;
   name: string;
   desc: string;
   cooldown: number;
@@ -113,6 +115,16 @@ export class Game {
   monsters: Actor[] = [];
   player!: Actor;
   abilities: Ability[] = [];
+  /** Learned talents (id -> rank), unspent talent points, the ability bar and per-talent cooldowns. */
+  talents: Record<string, number> = {};
+  talentPoints = 0;
+  slots: (string | null)[] = [];
+  talentCd: Record<string, number> = {};
+  /** Talent effects that aren't plain stats. */
+  dmgReduce = 0;
+  burnBonus = 0;
+  vsBurning = 0;
+  talentCdr = 0;
   potions = 0;
   depth = 1;
   level = 1;
@@ -216,7 +228,11 @@ export class Game {
     this.log = [];
     this.floaters = [];
     this.flashes = [];
-    this.abilities = this.makeAbilities(cls.id);
+    this.startTalents();
+    this.talentPoints = TALENT_POINTS_START;
+    this.recalcStats();
+    this.player.hp = this.player.maxHp;
+    this.rebuildAbilities();
     this.travel = null;
     this.seenMonsters.clear();
     this.state = 'playing';
@@ -422,142 +438,225 @@ export class Game {
   }
 
   // ---------- abilities ----------
-  private makeAbilities(classId: string): Ability[] {
-    type Def = Omit<Ability, 'key' | 'remaining'>;
-    const lib: Record<string, Def> = {
-      ansturm: {
-        name: 'Ansturm', cooldown: 6,
-        desc: 'Stürmt bis zu 4 Felder auf den nächsten Gegner zu und schlägt mit 160 % Schaden zu.',
-        use: () => {
-          const target = this.nearestVisibleMonster(5);
-          if (!target) return this.fail('Kein Gegner in Reichweite.');
-          if (this.dist(this.player, target) > 1) {
-            const path = this.pathTo(target.x, target.y, target);
-            if (path.length < 2 || path.length - 1 > 5) return this.fail('Der Weg ist versperrt.');
-            const stop = path[path.length - 2];
-            this.player.x = stop[0];
-            this.player.y = stop[1];
-            this.pickup();
-          }
-          this.flash(target.x, target.y, '#e67e22');
-          this.sfx('charge');
-          this.attack(this.player, target, 1.6);
-          return true;
-        },
-      },
-      flammenwirbel: {
-        name: 'Flammenwirbel', cooldown: 8,
-        desc: 'Trifft alle angrenzenden Gegner und setzt sie 3 Runden in Brand.',
-        use: () => {
-          const targets = this.monsters.filter((m) => this.dist(m, this.player) === 1);
-          if (!targets.length) return this.fail('Keine Gegner neben dir.');
-          this.flashAround(1, '#e67e22');
-          this.sfx('fire');
-          for (const t of targets) {
-            this.attack(this.player, t, 1.0);
-            if (t.hp > 0) t.burn = 3;
-          }
-          return true;
-        },
-      },
-      glutbolzen: {
-        name: 'Glutbolzen', cooldown: 4,
-        desc: 'Schleudert einen Glutbolzen auf den nächsten sichtbaren Gegner (Reichweite 7, 110 % Schaden).',
-        use: () => this.bolt(1.1),
-      },
-      glutbolzenMagier: {
-        name: 'Glutbolzen', cooldown: 2,
-        desc: 'Schleudert einen starken Glutbolzen auf den nächsten sichtbaren Gegner (Reichweite 7, 150 % Schaden).',
-        use: () => this.bolt(1.5),
-      },
-      feuerring: {
-        name: 'Feuerring', cooldown: 7,
-        desc: 'Ein Flammenring trifft alle Gegner im Umkreis von 2 Feldern und setzt sie in Brand.',
-        use: () => {
-          const targets = this.monsters.filter((m) => this.dist(m, this.player) <= 2 && this.isVisible(m.x, m.y));
-          if (!targets.length) return this.fail('Keine Gegner in der Nähe.');
-          this.flashAround(2, '#e67e22');
-          this.sfx('fire');
-          for (const t of targets) {
-            this.attack(this.player, t, 1.0);
-            if (t.hp > 0) t.burn = 3;
-          }
-          return true;
-        },
-      },
-      blinzeln: {
-        name: 'Blinzeln', cooldown: 9,
-        desc: 'Teleportiert dich 4 bis 6 Felder weit an die sicherste sichtbare Stelle.',
-        use: () => {
-          let best: [number, number] | null = null;
-          let bestScore = -1;
-          const p = this.player;
-          for (let y = p.y - 6; y <= p.y + 6; y++)
-            for (let x = p.x - 6; x <= p.x + 6; x++) {
-              if (!this.isVisible(x, y) || this.map[this.idx(x, y)] === T.Wall || this.monsterAt(x, y)) continue;
-              const d = this.dist({ x, y }, p);
-              if (d < 4) continue;
-              const nearest = Math.min(99, ...this.monsters.map((m) => this.dist(m, { x, y })));
-              const score = nearest * 10 + ROT.RNG.getUniform();
-              if (score > bestScore) {
-                bestScore = score;
-                best = [x, y];
-              }
-            }
-          if (!best) return this.fail('Kein freier Platz in Sicht.');
-          this.flash(p.x, p.y, '#5dade2');
-          this.sfx('blink');
-          p.x = best[0];
-          p.y = best[1];
-          this.flash(p.x, p.y, '#5dade2');
+  /** Rank of a talent this run (0 = not learned). */
+  rank(id: string) {
+    return this.talents[id] ?? 0;
+  }
+
+  /** Rebuild the ability bar from the slotted talents. Cooldowns live per talent. */
+  rebuildAbilities() {
+    this.abilities = this.slots.flatMap((id, i) => {
+      if (!id || !TALENTS[id]) return [];
+      const t = TALENTS[id];
+      const game = this;
+      const ab: Ability = {
+        key: String(i + 1), id, name: t.name,
+        get desc() { return t.desc(game.rank(id)); },
+        get cooldown() { return cooldownFor(t, game.rank(id)); },
+        get remaining() { return game.talentCd[id] ?? 0; },
+        set remaining(v: number) { game.talentCd[id] = v; },
+        use: () => this.useTalent(t.impl ?? id, this.rank(id)),
+      };
+      return [ab];
+    });
+  }
+
+  /** Spend a talent point on `id`. Costs no turn. */
+  learnTalent(id: string) {
+    const t = TALENTS[id];
+    if (!t || this.state !== 'playing' || this.talentPoints <= 0) return false;
+    if (!this.classTalents().includes(id)) return false;
+    if (this.level < TIER_LEVEL[t.tier] || this.rank(id) >= t.maxRank) return false;
+    const first = this.rank(id) === 0;
+    this.talents[id] = this.rank(id) + 1;
+    this.talentPoints--;
+    if (first && t.kind === 'active') {
+      const free = this.slots.indexOf(null);
+      if (free >= 0) this.slots[free] = id;
+    }
+    this.recalcStats();
+    this.rebuildAbilities();
+    this.sfx('levelup');
+    this.msg(first ? `Neues Talent: ${t.name}.` : `${t.name} steigt auf Rang ${this.rank(id)}.`, '#f6d55c');
+    this.onChange();
+    return true;
+  }
+
+  /** Put a learned active talent on the bar, or take it off. Costs no turn. */
+  toggleSlot(id: string) {
+    if (this.state !== 'playing' || TALENTS[id]?.kind !== 'active' || !this.rank(id)) return;
+    const at = this.slots.indexOf(id);
+    if (at >= 0) this.slots[at] = null;
+    else {
+      const free = this.slots.indexOf(null);
+      if (free < 0) {
+        this.fail('Deine Leiste ist voll. Nimm zuerst eine Fähigkeit heraus.');
+        this.onChange();
+        return;
+      }
+      this.slots[free] = id;
+    }
+    this.rebuildAbilities();
+    this.onChange();
+  }
+
+  classTalents() {
+    return (CLASS_TREES[this.classDef.id] ?? CLASS_TREES.glutklinge).flatMap((t) => TREES[t].talents);
+  }
+
+  private startTalents() {
+    const starters = CLASS_STARTERS[this.classDef.id] ?? CLASS_STARTERS.glutklinge;
+    this.talents = Object.fromEntries(starters.map((id) => [id, 1]));
+    this.slots = Array.from({ length: ACTIVE_SLOTS }, (_, i) => starters[i] ?? null);
+    this.talentCd = {};
+  }
+
+  private adjacentMonsters() {
+    return this.monsters.filter((m) => this.dist(m, this.player) === 1);
+  }
+
+  private hitAll(targets: Actor[], mult: number, after?: (t: Actor) => void) {
+    for (const t of targets) {
+      this.attack(this.player, t, mult);
+      if (t.hp > 0 && after) after(t);
+    }
+  }
+
+  /** Effect code for active talents. Returns false (no turn used) if it can't be used. */
+  private useTalent(impl: string, r: number): boolean {
+    const p = this.player;
+    switch (impl) {
+      case 'ansturm': {
+        const target = this.nearestVisibleMonster(5);
+        if (!target) return this.fail('Kein Gegner in Reichweite.');
+        if (this.dist(p, target) > 1) {
+          const path = this.pathTo(target.x, target.y, target);
+          if (path.length < 2 || path.length - 1 > 5) return this.fail('Der Weg ist versperrt.');
+          const stop = path[path.length - 2];
+          p.x = stop[0];
+          p.y = stop[1];
           this.pickup();
-          this.travel = null;
-          return true;
-        },
-      },
-      zweiterAtem: {
-        name: 'Zweiter Atem', cooldown: 15,
-        desc: 'Heilt 35 % deiner maximalen Lebenspunkte.',
-        use: () => this.healAbility(0.35),
-      },
-      bollwerk: {
-        name: 'Bollwerk', cooldown: 12,
-        desc: 'Heilt 30 % deiner maximalen Lebenspunkte.',
-        use: () => this.healAbility(0.3),
-      },
-      schildstoss: {
-        name: 'Schildstoß', cooldown: 5,
-        desc: 'Rammt einen angrenzenden Gegner mit dem Schild (120 % Schaden) und betäubt ihn 2 Runden.',
-        use: () => {
-          const target = this.monsters.find((m) => this.dist(m, this.player) === 1);
-          if (!target) return this.fail('Kein Gegner neben dir.');
-          this.flash(target.x, target.y, '#9aa4b0');
-          this.attack(this.player, target, 1.2);
-          if (target.hp > 0) this.stun(target, 2);
-          return true;
-        },
-      },
-      erdstampfer: {
-        name: 'Erdstampfer', cooldown: 9,
-        desc: 'Trifft alle angrenzenden Gegner (80 % Schaden) und betäubt sie 1 Runde.',
-        use: () => {
-          const targets = this.monsters.filter((m) => this.dist(m, this.player) === 1);
-          if (!targets.length) return this.fail('Keine Gegner neben dir.');
-          this.flashAround(1, '#8e5a3c');
-          for (const t of targets) {
-            this.attack(this.player, t, 0.8);
-            if (t.hp > 0) this.stun(t, 1);
+        }
+        this.flash(target.x, target.y, '#e67e22');
+        this.sfx('charge');
+        this.attack(p, target, TV.ansturm(r));
+        return true;
+      }
+      case 'klingensturm': {
+        const targets = this.adjacentMonsters();
+        if (!targets.length) return this.fail('Keine Gegner neben dir.');
+        this.flashAround(1, '#cfd6e0');
+        this.sfx('hit');
+        this.hitAll(targets, TV.klingensturm(r));
+        return true;
+      }
+      case 'hinrichten': {
+        const targets = this.adjacentMonsters();
+        if (!targets.length) return this.fail('Kein Gegner neben dir.');
+        const t = targets.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+        const low = t.hp < t.maxHp * 0.35;
+        this.flash(t.x, t.y, '#ff6b5b');
+        this.sfx('crit');
+        this.attack(p, t, TV.hinrichten(r) * (low ? 2 : 1));
+        return true;
+      }
+      case 'glutbolzen':
+        return this.bolt(TV.glutbolzen(r));
+      case 'funkenbolzen':
+        return this.bolt(TV.funkenbolzen(r));
+      case 'flammenwirbel': {
+        const targets = this.adjacentMonsters();
+        if (!targets.length) return this.fail('Keine Gegner neben dir.');
+        this.flashAround(1, '#e67e22');
+        this.sfx('fire');
+        this.hitAll(targets, TV.flammenwirbel(r), (t) => (t.burn = Math.max(t.burn, TV.flammenBurn(r))));
+        return true;
+      }
+      case 'feuerring': {
+        const targets = this.monsters.filter((m) => this.dist(m, p) <= 2 && this.isVisible(m.x, m.y));
+        if (!targets.length) return this.fail('Keine Gegner in der Nähe.');
+        this.flashAround(2, '#e67e22');
+        this.sfx('fire');
+        this.hitAll(targets, TV.feuerring(r), (t) => (t.burn = Math.max(t.burn, 3)));
+        return true;
+      }
+      case 'meteor': {
+        const target = this.nearestVisibleMonster(7);
+        if (!target) return this.fail('Kein sichtbares Ziel.');
+        const targets = this.monsters.filter((m) => this.dist(m, target) <= 1);
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dy = -1; dy <= 1; dy++)
+            if (this.isWalkable(target.x + dx, target.y + dy)) this.flash(target.x + dx, target.y + dy, '#ff8a4a');
+        this.sfx('fire');
+        this.hitAll(targets, TV.meteor(r), (t) => (t.burn = Math.max(t.burn, 2)));
+        return true;
+      }
+      case 'kettenblitz': {
+        const targets = this.monsters
+          .filter((m) => this.canSee(m) && this.dist(m, p) <= 6)
+          .sort((a, b) => this.dist(a, p) - this.dist(b, p))
+          .slice(0, TV.kettenblitzTargets(r));
+        if (!targets.length) return this.fail('Kein sichtbares Ziel.');
+        for (const t of targets) this.flash(t.x, t.y, '#9fd8ff');
+        this.sfx('zap');
+        this.hitAll(targets, TV.kettenblitz(r));
+        return true;
+      }
+      case 'blinzeln': {
+        const range = TV.blinzelnRange(r);
+        let best: [number, number] | null = null;
+        let bestScore = -1;
+        for (let y = p.y - range; y <= p.y + range; y++)
+          for (let x = p.x - range; x <= p.x + range; x++) {
+            if (!this.isVisible(x, y) || this.map[this.idx(x, y)] === T.Wall || this.monsterAt(x, y)) continue;
+            if (this.isHazard(x, y)) continue;
+            const d = this.dist({ x, y }, p);
+            if (d < 3) continue;
+            const nearest = Math.min(99, ...this.monsters.map((m) => this.dist(m, { x, y })));
+            const score = nearest * 10 + ROT.RNG.getUniform();
+            if (score > bestScore) {
+              bestScore = score;
+              best = [x, y];
+            }
           }
-          return true;
-        },
-      },
-    };
-    const sets: Record<string, string[]> = {
-      glutklinge: ['ansturm', 'flammenwirbel', 'glutbolzen', 'zweiterAtem'],
-      funkenweber: ['glutbolzenMagier', 'feuerring', 'blinzeln', 'zweiterAtem'],
-      aschenwaechter: ['schildstoss', 'erdstampfer', 'ansturm', 'bollwerk'],
-    };
-    return (sets[classId] ?? sets.glutklinge).map((id, i) => ({ ...lib[id], key: String(i + 1), remaining: 0 }));
+        if (!best) return this.fail('Kein freier Platz in Sicht.');
+        this.flash(p.x, p.y, '#5dade2');
+        this.sfx('blink');
+        p.x = best[0];
+        p.y = best[1];
+        this.flash(p.x, p.y, '#5dade2');
+        this.pickup();
+        this.travel = null;
+        return true;
+      }
+      case 'zweiterAtem':
+        return this.healAbility(TV.zweiterAtem(r));
+      case 'bollwerk':
+        return this.healAbility(TV.bollwerk(r));
+      case 'schildstoss': {
+        const t = this.adjacentMonsters()[0];
+        if (!t) return this.fail('Kein Gegner neben dir.');
+        this.flash(t.x, t.y, '#9aa4b0');
+        this.attack(p, t, TV.schildstoss(r));
+        if (t.hp > 0) this.stun(t, TV.schildstossStun(r));
+        return true;
+      }
+      case 'erdstampfer': {
+        const targets = this.adjacentMonsters();
+        if (!targets.length) return this.fail('Keine Gegner neben dir.');
+        this.flashAround(1, '#8e5a3c');
+        this.hitAll(targets, TV.erdstampfer(r), (t) => this.stun(t, 1));
+        return true;
+      }
+      case 'erdbeben': {
+        const targets = this.monsters.filter((m) => this.dist(m, p) <= 2 && this.isVisible(m.x, m.y));
+        if (!targets.length) return this.fail('Keine Gegner in der Nähe.');
+        this.flashAround(2, '#b08a5a');
+        this.hitAll(targets, TV.erdbeben(r), (t) => this.stun(t, 1));
+        return true;
+      }
+    }
+    return false;
   }
 
   private bolt(mult: number) {
@@ -651,7 +750,7 @@ export class Game {
     const used = a.use();
     this.abilityActive = false;
     if (used) {
-      a.remaining = Math.max(1, a.cooldown - this.blessings.cdr) + 1; // ticks down once at the end of this turn
+      a.remaining = Math.max(1, a.cooldown - this.blessings.cdr - this.talentCdr) + 1; // ticks down once at the end of this turn
       this.endTurn();
     } else this.onChange();
   }
@@ -940,15 +1039,20 @@ export class Game {
     const oldMax = p.maxHp;
     const at = this.attrs;
     const bl = this.blessings;
-    p.atk = this.baseAtk + at.str + g.atk + bl.atk;
-    p.def = this.baseDef + Math.floor(at.dex / 3) + g.def + bl.def;
-    p.maxHp = Math.max(10, this.baseMaxHp + 6 * at.con + g.hp + bl.hp);
-    p.crit = 10 + 2 * at.dex + g.crit + bl.crit;
+    const r = (id: string) => this.rank(id);
+    p.atk = this.baseAtk + at.str + g.atk + bl.atk + TV.waffenAtk(r('waffenmeister'));
+    p.def = this.baseDef + Math.floor(at.dex / 3) + g.def + bl.def + TV.schildwall(r('schildwall'));
+    p.maxHp = Math.max(10, Math.round((this.baseMaxHp + 6 * at.con + g.hp + bl.hp) * (1 + TV.zaehigkeit(r('zaehigkeit')))));
+    p.crit = 10 + 2 * at.dex + g.crit + bl.crit + TV.waffenCrit(r('waffenmeister'));
     p.leech = g.leech + bl.leech;
-    p.ignite = g.burn + bl.ignite;
-    this.dodge = Math.min(40, g.dodge);
-    this.regen = g.regen;
-    this.thorns = g.thorns;
+    p.ignite = g.burn + bl.ignite + TV.glutherz(r('glutherz')) + TV.brandmeister(r('brandmeister'));
+    this.dodge = Math.min(40, g.dodge + TV.ausweichen(r('ausweichschritt')));
+    this.regen = g.regen + TV.erholung(r('erholung'));
+    this.thorns = g.thorns + TV.vergeltung(r('vergeltung'));
+    this.dmgReduce = TV.felsenhaut(r('felsenhaut'));
+    this.burnBonus = TV.glutherzBurn(r('glutherz')) + TV.glutherzBurn(r('brandmeister'));
+    this.vsBurning = TV.feuersbrunst(r('feuersbrunst'));
+    this.talentCdr = TV.zeitdehnung(r('zeitdehnung'));
     // Keep the same fraction of health so gear swaps can't be used to heal.
     if (oldMax > 0 && oldMax !== p.maxHp) p.hp = Math.max(1, Math.round((p.hp * p.maxHp) / oldMax));
     p.hp = Math.min(p.hp, p.maxHp);
@@ -962,10 +1066,12 @@ export class Game {
       return;
     }
     if (a.isPlayer && this.abilityActive) mult *= this.willMult();
+    if (a.isPlayer && d.burn > 0 && this.vsBurning) mult *= 1 + this.vsBurning;
     // Armour subtracts, but at least a quarter of the hit always gets through,
     // so stacking armour on every slot can't make you untouchable.
     const raw = Math.max(1, Math.round(a.atk * mult + ROT.RNG.getUniformInt(-1, 1)));
     let dmg = Math.max(1, Math.ceil(raw * 0.25), raw - d.def);
+    if (d.isPlayer && this.dmgReduce) dmg = Math.max(1, Math.round(dmg * (1 - this.dmgReduce)));
     const crit = ROT.RNG.getUniform() * 100 < a.crit;
     if (crit) dmg = Math.round(dmg * 1.5);
     d.hp -= dmg;
@@ -1050,11 +1156,12 @@ export class Game {
       this.xpNext = Math.round(this.xpNext * 1.5);
       this.baseMaxHp += 4;
       this.freePoints += POINTS_PER_LEVEL;
+      this.talentPoints += TALENT_POINTS_PER_LEVEL;
       this.recalcStats();
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.3));
       this.floater(this.player.x, this.player.y, 'STUFE!', '#f6d55c');
       this.sfx('levelup');
-      this.msg(`Stufe ${this.level} erreicht! ${POINTS_PER_LEVEL} Attributpunkte unter „Held“ zu verteilen.`, '#f6d55c');
+      this.msg(`Stufe ${this.level} erreicht! ${POINTS_PER_LEVEL} Attributpunkte und ${TALENT_POINTS_PER_LEVEL} Talentpunkt unter „Held“.`, '#f6d55c');
     }
   }
 
@@ -1086,7 +1193,7 @@ export class Game {
       map: Array.from(this.map), explored: Array.from(this.explored), floorVariant: Array.from(this.floorVariant),
       bones: [...this.bones], potionsOnFloor: [...this.potionsOnFloor], itemsOnFloor: [...this.itemsOnFloor],
       monsters: this.monsters, player: this.player, equipment: this.equipment, bag: this.bag,
-      cooldowns: this.abilities.map((a) => a.remaining),
+      talents: this.talents, talentPoints: this.talentPoints, slots: this.slots, talentCd: this.talentCd,
       potions: this.potions, depth: this.depth, level: this.level, xpNext: this.xpNext, kills: this.kills,
       turn: this.turn, shards: this.shards, baseAtk: this.baseAtk, baseDef: this.baseDef, baseMaxHp: this.baseMaxHp,
       attrs: this.attrs, freePoints: this.freePoints,
@@ -1117,8 +1224,6 @@ export class Game {
       this.player = fix(d.player);
       this.equipment = { ...emptyEquipment(), ...d.equipment };
       this.bag = d.bag;
-      this.abilities = this.makeAbilities(this.classDef.id);
-      this.abilities.forEach((a, i) => (a.remaining = d.cooldowns[i] ?? 0));
       Object.assign(this, {
         potions: d.potions, depth: d.depth, level: d.level, xpNext: d.xpNext, kills: d.kills, turn: d.turn,
         shards: d.shards, baseAtk: d.baseAtk, baseDef: d.baseDef, baseMaxHp: d.baseMaxHp, log: d.log ?? [],
@@ -1131,6 +1236,17 @@ export class Game {
       this.travel = null;
       this.abandoned = false;
       this.state = 'playing';
+      if (d.talents) {
+        this.talents = d.talents;
+        this.talentPoints = d.talentPoints ?? 0;
+        this.slots = d.slots;
+        this.talentCd = d.talentCd ?? {};
+      } else {
+        // Saves from before talents: starting talents plus the points earned so far.
+        this.startTalents();
+        this.talentPoints = TALENT_POINTS_START + (this.level - 1) * TALENT_POINTS_PER_LEVEL;
+      }
+      this.rebuildAbilities();
       this.recalcStats();
       this.computeFov();
       this.seenMonsters = new Set(this.monsters.filter((m) => this.isVisible(m.x, m.y)));
@@ -1185,7 +1301,7 @@ export class Game {
   // ---------- turn processing ----------
   private endTurn() {
     this.turn++;
-    for (const a of this.abilities) if (a.remaining > 0) a.remaining--;
+    for (const id of Object.keys(this.talentCd)) if (this.talentCd[id] > 0) this.talentCd[id]--;
     this.computeFov();
     for (const m of [...this.monsters]) {
       if (this.state !== 'playing') break;
@@ -1242,7 +1358,7 @@ export class Game {
   private monsterAct(m: Actor) {
     if (m.burn > 0 && !m.traits.includes('fireImmune')) {
       m.burn--;
-      const dmg = 2 + Math.floor(this.depth / 2);
+      const dmg = 2 + Math.floor(this.depth / 2) + this.burnBonus;
       m.hp -= dmg;
       this.floater(m.x, m.y, `${dmg}`, '#e67e22');
       if (m.hp <= 0) {
@@ -1373,7 +1489,7 @@ export class Game {
   }
 
   willMult() {
-    return 1 + 0.05 * this.attrs.wil;
+    return 1 + 0.05 * this.attrs.wil + TV.funkenfokus(this.rank('funkenfokus'));
   }
 
   /** Spend one free attribute point. Costs no turn. */

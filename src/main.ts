@@ -3,6 +3,7 @@ import { Game, ATTRS } from './game';
 import { audio } from './audio';
 import { TILE, SPRITES, rebuildSprites } from './sprites';
 import { BLESSINGS } from './content';
+import { TALENTS, TREES, CLASS_TREES, TIER_LEVEL, ACTIVE_SLOTS, cooldownFor } from './talents';
 import { UPGRADES, CLASSES, rank, nextCost, buyUpgrade, chooseClass, resetMeta } from './meta';
 import { RARITY, SLOT_LABEL, SLOT_ORDER, formatStats, diffStats, type Item } from './loot';
 
@@ -95,17 +96,33 @@ function renderHud() {
     <div class="row sub"><span>Krit ${p.crit} %</span><span>Raub ${p.leech} %</span><span>Brand ${p.ignite} %</span></div>
     ${blessingRow()}`;
   renderGear();
+  if (!talentsEl.classList.contains('hidden')) {
+    if (game.state === 'playing') renderTalents();
+    else closeTalents();
+  }
 
   const ab = $('abilities');
   ab.innerHTML = '';
-  game.abilities.forEach((a, i) => {
+  for (let i = 0; i < ACTIVE_SLOTS; i++) {
+    if (game.slots[i]) continue;
+    const e = document.createElement('button');
+    e.className = 'ability empty-slot';
+    e.style.order = String(i);
+    e.innerHTML = `<kbd>${i + 1}</kbd><span class="name">frei</span><span class="cd">+</span>`;
+    e.title = 'Freier Platz: Talente öffnen';
+    e.onclick = openTalents;
+    ab.appendChild(e);
+  }
+  game.abilities.forEach((a) => {
+    const i = Number(a.key) - 1;
     const b = document.createElement('button');
+    b.style.order = String(i);
     b.className = 'ability' + (a.remaining > 0 ? ' cooling' : '');
     b.title = a.desc;
     b.innerHTML = `<kbd>${a.key}</kbd><span class="name">${a.name}</span>
       <span class="cd">${a.remaining > 0 ? a.remaining : 'bereit'}</span>
       ${a.remaining > 0 ? `<span class="cdbar" style="width:${(a.remaining / (a.cooldown + 1)) * 100}%"></span>` : ''}`;
-    bindPress(b, () => game.useAbility(i), () => {
+    bindPress(b, () => useSlot(i), () => {
       game.msg(`${a.name}: ${a.desc} Abklingzeit ${a.cooldown} Runden.`, '#f6d55c');
       renderHud();
     });
@@ -124,6 +141,79 @@ function renderHud() {
     .join('');
 
   renderOverlay();
+}
+
+/** Use the ability in bar slot `slot` (0-based). */
+function useSlot(slot: number) {
+  const i = game.abilities.findIndex((a) => Number(a.key) - 1 === slot);
+  if (i >= 0) game.useAbility(i);
+  else if (game.state === 'playing') openTalents();
+}
+
+// ---------- talents ----------
+const talentsEl = $('talents');
+function openTalents() {
+  if (game.state !== 'playing') return;
+  game.travel = null;
+  renderTalents();
+  talentsEl.classList.remove('hidden');
+  talentsEl.scrollTop = 0;
+}
+function closeTalents() {
+  talentsEl.classList.add('hidden');
+}
+
+function renderTalents() {
+  const pts = game.talentPoints;
+  const bar = Array.from({ length: ACTIVE_SLOTS }, (_, i) => {
+    const id = game.slots[i];
+    const t = id ? TALENTS[id] : null;
+    return `<button class="tslot ${t ? '' : 'free'}" ${t ? `data-slot="${id}"` : 'disabled'}>
+      <kbd>${i + 1}</kbd><span>${t ? t.name : 'frei'}</span>${t ? '<small>herausnehmen</small>' : ''}</button>`;
+  }).join('');
+  const trees = (CLASS_TREES[game.classDef.id] ?? CLASS_TREES.glutklinge).map((treeId) => {
+    const tree = TREES[treeId];
+    const cards = tree.talents.map((id) => {
+      const t = TALENTS[id];
+      const r = game.rank(id);
+      const need = TIER_LEVEL[t.tier];
+      const locked = game.level < need;
+      const maxed = r >= t.maxRank;
+      const canLearn = !locked && !maxed && pts > 0;
+      const pips = Array.from({ length: t.maxRank }, (_, i) => `<i class="${i < r ? 'on' : ''}"></i>`).join('');
+      const cd = t.kind === 'active' ? ` · Abklingzeit ${cooldownFor(t, Math.max(1, r))}` : '';
+      const now = r ? t.desc(r) : t.desc(1);
+      const next = r && !maxed ? `<p class="tnext">Rang ${r + 1}: ${t.desc(r + 1)}</p>` : '';
+      const inBar = game.slots.includes(id);
+      const slotBtn = t.kind === 'active' && r
+        ? `<button class="tbar ${inBar ? 'on' : ''}" data-toggle="${id}">${inBar ? 'In der Leiste' : 'In die Leiste'}</button>`
+        : '';
+      return `<div class="talent ${r ? 'learned' : ''} ${locked ? 'locked' : ''}">
+        <div class="thead"><b>${t.name}</b><span class="tkind ${t.kind}">${t.kind === 'active' ? 'Aktiv' : 'Passiv'}${cd}</span></div>
+        <div class="pips">${pips}</div>
+        <p class="tdesc">${now}</p>${next}
+        <div class="tbtns">${slotBtn}${locked
+          ? `<span class="treq">ab Stufe ${need}</span>`
+          : `<button class="tlearn" data-learn="${id}" ${canLearn ? '' : 'disabled'}>${maxed ? 'Maximal' : r ? `Rang ${r + 1} lernen` : 'Lernen'}</button>`}</div>
+      </div>`;
+    }).join('');
+    return `<section class="tree"><h3 style="color:${tree.color}">${tree.name}</h3>${cards}</section>`;
+  }).join('');
+  talentsEl.innerHTML = `<div class="talents-inner">
+    <div class="camp-head">
+      <h2>Talente</h2>
+      <span class="wallet ${pts ? 'has' : ''}">${pts} ${pts === 1 ? 'Punkt' : 'Punkte'} frei</span>
+    </div>
+    <p class="camp-intro">${game.classDef.name} · Stufe ${game.level}. Jeder Stufenaufstieg bringt einen Talentpunkt. Gelernte aktive Talente legst du in deine Leiste mit ${ACTIVE_SLOTS} Plätzen.</p>
+    <h3>Leiste</h3>
+    <div class="tslots">${bar}</div>
+    <div class="trees">${trees}</div>
+    <div class="camp-foot"><button id="talents-close" class="primary">Zurück zum Spiel</button></div>
+  </div>`;
+  talentsEl.querySelectorAll<HTMLButtonElement>('[data-learn]').forEach((b) => (b.onclick = () => game.learnTalent(b.dataset.learn!)));
+  talentsEl.querySelectorAll<HTMLButtonElement>('[data-toggle]').forEach((b) => (b.onclick = () => game.toggleSlot(b.dataset.toggle!)));
+  talentsEl.querySelectorAll<HTMLButtonElement>('[data-slot]').forEach((b) => (b.onclick = () => game.toggleSlot(b.dataset.slot!)));
+  $('talents-close').onclick = closeTalents;
 }
 
 function itemLabel(it: Item) {
@@ -164,6 +254,7 @@ function renderGear() {
     </div>`,
   ).join('');
   gear.innerHTML = `<div class="gear-head"><h3>Held · ${game.classDef.name} · Stufe ${game.level}</h3><button id="gear-close" aria-label="Zurück zum Spiel">Zurück</button></div>
+    <button id="open-talents" class="talents-btn ${game.talentPoints ? 'alert' : ''}">Talente${game.talentPoints ? ` · ${game.talentPoints} ${game.talentPoints === 1 ? 'Punkt' : 'Punkte'} frei` : ''}</button>
     <div class="hero">
       <div class="doll"><img src="${game.playerSprite().toDataURL()}" alt="Deine Figur" /></div>
       <div class="hero-stats">
@@ -186,9 +277,11 @@ function renderGear() {
     b.onclick = () => game.raiseAttr(b.dataset.attr as (typeof ATTRS)[number]['id']);
   });
   $('gear-close').onclick = () => document.body.classList.remove('gear-open');
+  $('open-talents').onclick = openTalents;
   const bagBtn = $('btn-bag');
-  bagBtn.textContent = free ? `Held ● ${free}` : `Held ${game.bag.length}/${game.bagSize}`;
-  bagBtn.classList.toggle('alert', free > 0);
+  const unspent = free + game.talentPoints;
+  bagBtn.textContent = unspent ? `Held ● ${unspent}` : `Held ${game.bag.length}/${game.bagSize}`;
+  bagBtn.classList.toggle('alert', unspent > 0);
   for (const slot of SLOT_ORDER) {
     const it = game.equipment[slot];
     const row = document.createElement('div');
@@ -413,6 +506,10 @@ window.addEventListener('keydown', (ev) => {
     if (key === 'Escape') closeCamp();
     return;
   }
+  if (!talentsEl.classList.contains('hidden')) {
+    if (key === 'Escape' || key === 't') closeTalents();
+    return;
+  }
   if (key === 'Escape') {
     if (menu.classList.contains('hidden')) openMenu();
     else closeMenu();
@@ -437,10 +534,12 @@ window.addEventListener('keydown', (ev) => {
     game.move(mv[0], mv[1]);
     return;
   }
-  if (['1', '2', '3', '4'].includes(key) && !ev.code.startsWith('Numpad')) {
-    game.useAbility(Number(key) - 1);
-  } else if (key === '5' && !ev.code.startsWith('Numpad')) {
+  if (['1', '2', '3', '4', '5'].includes(key) && !ev.code.startsWith('Numpad')) {
+    useSlot(Number(key) - 1);
+  } else if (key === 'h' || key === '6') {
     game.drinkPotion();
+  } else if (key === 't') {
+    openTalents();
   } else if (key === ' ' || key === '.' || ev.code === 'Numpad5') {
     ev.preventDefault();
     game.wait();

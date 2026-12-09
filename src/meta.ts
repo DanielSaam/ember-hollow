@@ -43,17 +43,17 @@ export const CLASSES: ClassDef[] = [
   {
     id: 'glutklinge', name: 'Glutklinge', sprite: 'player', cost: 0, hp: 40, atk: 4, def: 1,
     desc: 'Ausgewogener Nahkampf mit Feuer. Stürmt auf Gegner zu und setzt sie in Brand.',
-    abilities: 'Ansturm · Flammenwirbel · Glutbolzen · Zweiter Atem',
+    abilities: 'Talente: Klingenkunst · Glut · Überleben',
   },
   {
     id: 'funkenweber', name: 'Funkenweber', sprite: 'mage', cost: 150, hp: 30, atk: 3, def: 0,
     desc: 'Zerbrechlicher Fernkämpfer. Schießt alle zwei Runden Glutbolzen und teleportiert sich aus Gefahr.',
-    abilities: 'Glutbolzen · Feuerring · Blinzeln · Zweiter Atem',
+    abilities: 'Talente: Pyromantie · Arkanes · Überleben',
   },
   {
     id: 'aschenwaechter', name: 'Aschenwächter', sprite: 'tank', cost: 300, hp: 55, atk: 3, def: 2,
     desc: 'Schwer gepanzert. Betäubt Gegner mit dem Schild und hält viel aus.',
-    abilities: 'Schildstoß · Erdstampfer · Ansturm · Bollwerk',
+    abilities: 'Talente: Schildkunst · Erdkraft · Überleben',
   },
 ];
 

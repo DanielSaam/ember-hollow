@@ -296,3 +296,51 @@ button.row.blessings {
 #gear .blessing b { color: #5fd3c4; font-weight: normal; }
 #gear .blessing small { color: #a8a0b4; }
 #camp .reset { display: block; margin: 14px auto 0; font-size: 12px; opacity: 0.8; }
+/* ---------- talents ---------- */
+#talents {
+  position: fixed; inset: 0; z-index: 35; overflow-y: auto; background: var(--bg);
+  padding: calc(12px + env(safe-area-inset-top)) 12px 0;
+}
+#talents.hidden { display: none; }
+.talents-inner { max-width: 1060px; margin: 0 auto; }
+#talents h2 { color: var(--accent); margin: 0; letter-spacing: 3px; text-transform: uppercase; }
+#talents h3 { font-weight: normal; text-transform: uppercase; letter-spacing: 1px; font-size: 14px; margin: 14px 0 8px; color: var(--glow); }
+#talents .wallet.has { color: #fff; background: #3a2416; padding: 2px 8px; border-left: 3px solid var(--glow); }
+.tslots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.tslot { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; min-height: 58px; font-size: 12px; }
+.tslot kbd { font-size: 10px; color: #8a8296; }
+.tslot small { font-size: 9px; color: #8a8296; }
+.tslot.free { border-style: dashed; color: #6b6580; }
+.trees { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.tree { background: var(--panel); border: 1px solid var(--border); padding: 4px 8px 8px; }
+.talent { border: 1px solid var(--border); background: #15111b; padding: 8px; margin-bottom: 8px; }
+.talent.learned { border-color: #5a4a2a; background: #1c1610; }
+.talent.locked { opacity: 0.55; }
+.thead { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.thead b { font-weight: normal; color: #fff; font-size: 15px; }
+.tkind { font-size: 11px; color: #8a8296; }
+.tkind.active { color: #f6d55c; }
+.tdesc { font-size: 12px; margin: 6px 0 2px; color: #cfc6b8; line-height: 1.35; }
+.tnext { font-size: 11px; margin: 2px 0; color: #7fbf6a; line-height: 1.3; }
+.tbtns { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; align-items: center; }
+.tbtns button { padding: 8px 10px; font-size: 12px; min-height: 36px; }
+.tlearn:not(:disabled) { border-color: var(--glow); color: var(--glow); }
+.tbar.on { color: #5fd3c4; border-color: #2f6b64; }
+.treq { font-size: 11px; color: #8a8296; }
+.talent .pips { display: flex; gap: 3px; margin-top: 4px; }
+.talent .pips i { width: 14px; height: 5px; background: #2b2533; }
+.talent .pips i.on { background: var(--glow); }
+.talents-btn { display: block; width: 100%; margin: 0 0 8px; }
+.talents-btn.alert { border-color: var(--glow); color: var(--glow); }
+.ability.empty-slot { border-style: dashed; opacity: 0.6; }
+@media (max-width: 860px) {
+  .trees { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  #abilities { grid-template-columns: repeat(5, 1fr); }
+  #talents .camp-foot { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); }
+}
+.tslots { margin-bottom: 14px; }
+@media (max-width: 760px) {
+  .ability .name { word-break: normal; overflow-wrap: normal; hyphens: auto; -webkit-hyphens: auto; }
+}
